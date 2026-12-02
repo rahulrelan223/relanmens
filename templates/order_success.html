@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Order #{{ order.id }} Confirmed — Relan Mens Wear{% endblock %}
+
+{% block content %}
+<div class="max-w-xl mx-auto bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-sm">
+  <div class="w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl font-bold mx-auto mb-4">
+    ✓
+  </div>
+  <h1 class="text-2xl font-extrabold text-slate-900">Order Confirmed!</h1>
+  <p class="text-xs text-slate-500 mt-1">Order ID #{{ order.id }} • Synced with Relan Mens Wear</p>
+
+  <div class="mt-6 p-4 rounded-xl bg-slate-50 text-left text-xs space-y-2 border border-slate-100">
+    <p><span class="text-slate-500">Customer:</span> <strong>{{ order.customer_name }}</strong> ({{ order.phone }})</p>
+    <p><span class="text-slate-500">Address:</span> {{ order.address }}</p>
+    <p><span class="text-slate-500">Items:</span> {{ order.items_summary }}</p>
+    <p><span class="text-slate-500">Payment:</span> {{ order.payment_method }}</p>
+    <p class="pt-2 border-t border-slate-200 text-sm font-extrabold text-slate-900">Total Paid / Payable: ₹{{ "%.2f"|format(order.total) }}</p>
+  </div>
+
+  <a href="{{ url_for('index') }}" class="inline-block mt-6 px-6 py-3 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
+    Continue Shopping
+  </a>
+</div>
+{% endblock %}

@@ -1,0 +1,309 @@
+{% extends "base.html" %}
+{% block title %}Admin Dashboard — Relan Mens Wear{% endblock %}
+
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+  <div>
+    <h1 class="text-2xl font-extrabold tracking-tight">Store Admin & Live Order Desk</h1>
+    <p class="text-xs text-slate-500">Products and banners added here update immediately on the live website.</p>
+  </div>
+  <div class="flex items-center gap-3">
+    <span id="liveStatusBadge" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold border border-emerald-200">
+      <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+      Live Order Sync Active
+    </span>
+    <a href="{{ url_for('index') }}" target="_blank" class="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
+      Open Live Store &rarr;
+    </a>
+  </div>
+</div>
+
+{% if error %}
+  <div class="mb-6 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">{{ error }}</div>
+{% endif %}
+
+<!-- KPI Strip -->
+<div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+  <div class="bg-white p-4 rounded-2xl border border-slate-200">
+    <p class="text-[11px] uppercase font-bold text-slate-400">Live Products</p>
+    <p class="text-2xl font-extrabold mt-1">{{ products|length }}</p>
+  </div>
+  <div class="bg-white p-4 rounded-2xl border border-slate-200">
+    <p class="text-[11px] uppercase font-bold text-slate-400">Low Stock (&le;5)</p>
+    <p class="text-2xl font-extrabold text-amber-600 mt-1">{{ low_stock_count }}</p>
+  </div>
+  <div class="bg-white p-4 rounded-2xl border border-slate-200">
+    <p class="text-[11px] uppercase font-bold text-slate-400">Total Orders</p>
+    <p class="text-2xl font-extrabold mt-1">{{ all_orders_count }}</p>
+  </div>
+  <div class="bg-white p-4 rounded-2xl border border-slate-200">
+    <p class="text-[11px] uppercase font-bold text-slate-400">Total Order Value</p>
+    <p class="text-2xl font-extrabold text-emerald-600 mt-1">₹{{ "%.0f"|format(total_revenue) }}</p>
+  </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+  <!-- Left Column: Add Product + Add Promo Banner -->
+  <div class="space-y-8">
+    <!-- Add Product Form -->
+    <form method="post" action="{{ url_for('admin') }}" class="bg-white p-6 rounded-2xl border border-slate-200 space-y-3.5">
+      <input type="hidden" name="form_type" value="product" />
+      <h2 class="font-extrabold text-base">1. Add New Product</h2>
+
+      <div class="grid grid-cols-2 gap-3">
+        <input type="text" name="sku" required placeholder="SKU (e.g. RM105)" class="px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+        <input type="text" name="brand" value="Relan Studio" required placeholder="Brand" class="px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      </div>
+
+      <input type="text" name="name" required placeholder="Product Title" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      <input type="text" name="category" required placeholder="Category (Shirts, Ethnic Wear, Jeans...)" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+
+      <div class="grid grid-cols-3 gap-2">
+        <input type="number" step="0.01" name="mrp" required placeholder="MRP (₹)" class="px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+        <input type="number" step="0.01" name="price" required placeholder="Sale (₹)" class="px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+        <input type="number" name="stock" required value="10" placeholder="Stock" class="px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      </div>
+
+      <!-- Interactive Size Checkboxes -->
+      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+        <label class="block text-[11px] font-extrabold uppercase text-slate-600">Select Available Sizes *</label>
+
+        <div>
+          <span class="text-[10px] font-bold text-slate-400 block mb-1">Regular & Big Apparel Sizes</span>
+          <div class="flex flex-wrap gap-1.5">
+            {% for sz in ['S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'] %}
+              <label class="cursor-pointer">
+                <input type="checkbox" name="sizes" value="{{ sz }}" class="peer sr-only" {% if sz in ['M', 'L', 'XL'] %}checked{% endif %} />
+                <span class="inline-block px-2.5 py-1 rounded-md border border-slate-300 bg-white text-[11px] font-bold peer-checked:bg-rose-600 peer-checked:text-white peer-checked:border-rose-600">
+                  {{ sz }}
+                </span>
+              </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div>
+          <span class="text-[10px] font-bold text-slate-400 block mb-1">Waist Sizes (Trousers / Jeans)</span>
+          <div class="flex flex-wrap gap-1.5">
+            {% for sz in ['30', '32', '34', '36', '38', '40', '42', '44', '46', '48', '50'] %}
+              <label class="cursor-pointer">
+                <input type="checkbox" name="sizes" value="{{ sz }}" class="peer sr-only" />
+                <span class="inline-block px-2 py-1 rounded-md border border-slate-300 bg-white text-[11px] font-bold peer-checked:bg-slate-900 peer-checked:text-white peer-checked:border-slate-900">
+                  {{ sz }}
+                </span>
+              </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <input type="text" name="custom_sizes" placeholder="Other sizes (e.g. 4Y, 6Y, 8Y)" class="w-full px-2.5 py-1.5 text-[11px] bg-white border border-slate-300 rounded-lg" />
+      </div>
+
+      <input type="url" name="image_url" required placeholder="Hosted Image URL (https://i.ibb.co/...)" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      <textarea name="description" rows="2" placeholder="Fabric & fit details" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"></textarea>
+
+      <button type="submit" class="w-full py-2.5 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700">
+        Publish Product Live
+      </button>
+    </form>
+
+    <!-- Add Promo Banner Form -->
+    <form method="post" action="{{ url_for('admin') }}" class="bg-white p-6 rounded-2xl border border-slate-200 space-y-3.5">
+      <input type="hidden" name="form_type" value="banner" />
+      <h2 class="font-extrabold text-base">2. Add Promo Banner (Auto-Slides)</h2>
+      <p class="text-[11px] text-slate-500">Adding 2 or more active banners automatically enables smooth animated transitions on the homepage.</p>
+
+      <input type="text" name="badge" value="LIMITED OFFER" required placeholder="Top Badge (e.g. FESTIVE SALE)" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      <input type="text" name="title" required placeholder="Main Banner Headline" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      <input type="text" name="subtitle" placeholder="Short supporting offer text" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      <div class="grid grid-cols-2 gap-2">
+        <input type="text" name="cta_text" value="Shop Now" class="px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+        <input type="text" name="cta_link" value="/#catalog" class="px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      </div>
+      <input type="url" name="image_url" placeholder="Background Image URL (optional)" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg" />
+      <select name="theme" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white">
+        <option value="from-slate-950 via-slate-900 to-rose-950">Midnight & Crimson</option>
+        <option value="from-zinc-950 via-neutral-900 to-amber-950">Charcoal & Royal Gold</option>
+        <option value="from-slate-950 via-indigo-950 to-slate-900">Deep Navy & Indigo</option>
+        <option value="from-emerald-950 via-slate-900 to-zinc-950">Emerald & Slate</option>
+      </select>
+
+      <button type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">
+        Add Banner to Carousel
+      </button>
+    </form>
+  </div>
+
+  <!-- Right Column: Live Customer Orders + Active Banners + Product Inventory -->
+  <div class="lg:col-span-2 space-y-8">
+    <!-- Live Incoming Customer Orders -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <span class="font-extrabold text-sm">Incoming Customer Orders ({{ orders|length }})</span>
+        <form method="get" action="{{ url_for('admin') }}" class="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            name="order_q"
+            value="{{ order_q }}"
+            placeholder="Name, phone, PIN..."
+            class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg"
+          />
+          <select name="order_status" onchange="this.form.submit()" class="px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-semibold">
+            {% for st in ['All', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'] %}
+              <option value="{{ st }}" {% if order_status == st %}selected{% endif %}>{{ st }}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold">Filter</button>
+        </form>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-slate-50 uppercase text-slate-500">
+            <tr>
+              <th class="px-4 py-3">Order & Time</th>
+              <th class="px-4 py-3">Customer, PIN & Address</th>
+              <th class="px-4 py-3">Ordered Items & Sizes</th>
+              <th class="px-4 py-3">Total & Mode</th>
+              <th class="px-4 py-3">Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for o in orders %}
+              <tr class="align-top">
+                <td class="px-4 py-3">
+                  <span class="font-extrabold text-slate-900">#{{ o.id }}</span>
+                  <span class="block text-[10px] text-slate-400 mt-0.5">{{ o.created_at }}</span>
+                </td>
+                <td class="px-4 py-3">
+                  <p class="font-bold text-slate-900">{{ o.customer_name }}</p>
+                  <p class="text-slate-600">{{ o.phone }} • PIN: <strong>{{ o.pincode or 'N/A' }}</strong></p>
+                  <p class="text-[11px] text-slate-500 mt-0.5 max-w-xs">{{ o.address }}</p>
+                  {% if o.order_note %}
+                    <p class="text-[11px] text-rose-700 font-medium mt-0.5">Note: {{ o.order_note }}</p>
+                  {% endif %}
+                </td>
+                <td class="px-4 py-3 text-slate-700 max-w-xs">{{ o.items_summary }}</td>
+                <td class="px-4 py-3">
+                  <span class="font-extrabold text-slate-900">₹{{ "%.0f"|format(o.total) }}</span>
+                  <span class="block text-[10px] font-semibold text-slate-500">{{ o.payment_method }}</span>
+                </td>
+                <td class="px-4 py-3">
+                  <form method="post" action="{{ url_for('admin_order_status', order_id=o.id) }}">
+                    <select name="status" onchange="this.form.submit()" class="px-2 py-1 border border-slate-200 rounded-lg bg-white font-semibold">
+                      {% for st in ['Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'] %}
+                        <option value="{{ st }}" {% if o.status == st %}selected{% endif %}>{{ st }}</option>
+                      {% endfor %}
+                    </select>
+                  </form>
+                </td>
+              </tr>
+            {% else %}
+              <tr>
+                <td colspan="5" class="px-4 py-8 text-center text-slate-400">No matching customer orders found.</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Promo Banners Manager -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 font-extrabold text-sm">Homepage Promo Banners ({{ banners|length }})</div>
+      <div class="divide-y divide-slate-100">
+        {% for b in banners %}
+          <div class="p-4 flex items-center justify-between gap-4 text-xs">
+            <div>
+              <span class="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-slate-100">{{ b.badge }}</span>
+              <p class="font-bold text-slate-900 mt-1">{{ b.title }}</p>
+              <p class="text-slate-500">{{ b.subtitle }}</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <form method="post" action="{{ url_for('admin_toggle_banner', banner_id=b.id) }}">
+                <button class="px-3 py-1.5 rounded-lg font-bold {% if b.is_active %}bg-emerald-50 text-emerald-700 border border-emerald-200{% else %}bg-slate-100 text-slate-500{% endif %}">
+                  {% if b.is_active %}Active{% else %}Paused{% endif %}
+                </button>
+              </form>
+              <form method="post" action="{{ url_for('admin_delete_banner', banner_id=b.id) }}">
+                <button class="px-2.5 py-1.5 rounded-lg text-rose-600 hover:bg-rose-50 font-bold">Delete</button>
+              </form>
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <!-- Product Inventory Table with Direct Price & Stock Edit -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-visible">
+      <div class="px-6 py-4 border-b border-slate-200 font-extrabold text-sm">Live Store Products ({{ products|length }})</div>
+      <table class="w-full text-left text-xs">
+        <thead class="bg-slate-50 uppercase text-slate-500">
+          <tr>
+            <th class="px-4 py-3">Item</th>
+            <th class="px-4 py-3">Sizes</th>
+            <th class="px-4 py-3">Price / Stock Edit</th>
+            <th class="px-4 py-3 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for p in products %}
+            <tr>
+              <td class="px-4 py-3">
+                <div class="flex items-center gap-3">
+                  <img src="{{ p.image_url }}" class="w-10 h-12 rounded object-cover bg-slate-100" />
+                  <div>
+                    <p class="font-bold text-slate-900">{{ p.name }}</p>
+                    <p class="text-[11px] text-slate-400">SKU: {{ p.sku }} • {{ p.category }}</p>
+                  </div>
+                </div>
+              </td>
+              <td class="px-4 py-3 font-semibold text-slate-700 max-w-[140px]">{{ p.sizes }}</td>
+              <td class="px-4 py-3">
+                <form method="post" action="{{ url_for('admin_edit_product', sku=p.sku) }}" class="flex items-center gap-1.5">
+                  <input type="number" step="0.01" name="mrp" value="{{ p.mrp|int }}" title="MRP" class="w-16 px-1.5 py-1 border border-slate-200 rounded text-[11px]" />
+                  <input type="number" step="0.01" name="price" value="{{ p.price|int }}" title="Sale Price" class="w-16 px-1.5 py-1 border border-slate-200 rounded text-[11px] font-bold" />
+                  <input type="number" name="stock" value="{{ p.stock }}" title="Stock" class="w-14 px-1.5 py-1 border border-slate-200 rounded text-[11px] {% if p.stock <= 5 %}text-amber-700 font-bold{% endif %}" />
+                  <button type="submit" class="px-2 py-1 rounded bg-slate-900 text-white text-[10px] font-bold hover:bg-slate-800">Save</button>
+                </form>
+              </td>
+              <td class="px-4 py-3 text-right">
+                <div class="relative inline-block" data-menu-container>
+                  <button type="button" onclick="toggleDropdown(this)" class="p-1.5 rounded-lg hover:bg-slate-100 text-slate-600 font-bold">⋮</button>
+                  <div class="hidden absolute right-0 mt-1 w-44 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-left font-medium" data-menu-panel>
+                    <form method="post" action="{{ url_for('admin_update_stock', sku=p.sku) }}">
+                      <input type="hidden" name="delta" value="5" />
+                      <button type="submit" class="w-full text-left px-3.5 py-2 hover:bg-slate-50">+5 Restock</button>
+                    </form>
+                    <form method="post" action="{{ url_for('admin_update_stock', sku=p.sku) }}">
+                      <input type="hidden" name="delta" value="-1" />
+                      <button type="submit" class="w-full text-left px-3.5 py-2 hover:bg-slate-50">−1 Reduce Stock</button>
+                    </form>
+                    <a href="{{ url_for('product_detail', sku=p.sku) }}" class="block px-3.5 py-2 hover:bg-slate-50">View on Storefront</a>
+                    <div class="border-t border-slate-100 my-1"></div>
+                    <form method="post" action="{{ url_for('admin_delete_product', sku=p.sku) }}">
+                      <button type="submit" class="w-full text-left px-3.5 py-2 hover:bg-rose-50 text-rose-600 font-semibold">Delete Product</button>
+                    </form>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  let knownOrderCount = {{ all_orders_count }};
+  setInterval(async () => {
+    try {
+      const res = await fetch("{{ url_for('api_orders_count') }}");
+      const data = await res.json();
+      if (data.count > knownOrderCount) {
+        window.location.reload();
+      }
+    } catch (e) {}
+  }, 10000);
+</script>
+{% endblock %}

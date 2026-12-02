@@ -1,0 +1,309 @@
+{% extends "base.html" %}
+{% block title %}Relan Mens Wear — Online Store{% endblock %}
+
+{% block content %}
+<!-- Animated Multi-Banner Promo Slider -->
+{% if banners %}
+<section id="promoCarousel" class="relative overflow-hidden rounded-2xl mb-8 shadow-sm select-none group">
+  <div class="relative min-h-[260px] md:min-h-[320px]">
+    {% for b in banners %}
+      <div
+        data-slide
+        class="promo-slide transition-all duration-700 ease-out {% if loop.first %}opacity-100 scale-100 relative z-10{% else %}opacity-0 scale-105 absolute inset-0 pointer-events-none z-0{% endif %} bg-gradient-to-r {{ b.theme }} text-white p-8 md:p-12 flex items-center"
+      >
+        {% if b.image_url %}
+          <img
+            src="{{ b.image_url }}"
+            alt="{{ b.title }}"
+            class="absolute inset-0 w-full h-full object-cover opacity-25 mix-blend-luminosity transition-transform duration-1000"
+          />
+        {% endif %}
+        <div class="relative z-10 max-w-2xl">
+          <span class="inline-block text-[11px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full bg-rose-600 text-white mb-4 shadow">
+            {{ b.badge }}
+          </span>
+          <h1 class="text-2xl md:text-4xl font-extrabold tracking-tight leading-tight mb-3">
+            {{ b.title }}
+          </h1>
+          {% if b.subtitle %}
+            <p class="text-xs md:text-sm text-slate-200 mb-6 max-w-xl leading-relaxed">
+              {{ b.subtitle }}
+            </p>
+          {% endif %}
+          <div class="flex flex-wrap gap-3">
+            <a href="{{ b.cta_link }}" class="px-5 py-2.5 rounded-xl bg-white text-slate-900 text-xs font-extrabold hover:bg-slate-100 transition shadow">
+              {{ b.cta_text }}
+            </a>
+            <a href="{{ url_for('index', size='big') }}#catalog" class="px-5 py-2.5 rounded-xl bg-white/10 border border-white/25 text-white text-xs font-bold hover:bg-white/20 transition">
+              Big Sizes (3XL–5XL)
+            </a>
+          </div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+
+  {% if banners|length > 1 %}
+    <!-- Left / Right Controls -->
+    <button
+      type="button"
+      onclick="stepSlide(-1)"
+      aria-label="Previous banner"
+      class="opacity-0 group-hover:opacity-100 transition absolute left-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center text-sm"
+    >
+      &#10094;
+    </button>
+    <button
+      type="button"
+      onclick="stepSlide(1)"
+      aria-label="Next banner"
+      class="opacity-0 group-hover:opacity-100 transition absolute right-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/40 hover:bg-black/70 text-white flex items-center justify-center text-sm"
+    >
+      &#10095;
+    </button>
+
+    <!-- Slide Indicators -->
+    <div class="absolute bottom-4 right-6 z-20 flex items-center gap-2">
+      {% for b in banners %}
+        <button
+          type="button"
+          onclick="goToSlide({{ loop.index0 }})"
+          data-dot
+          class="h-2 rounded-full transition-all duration-300 {% if loop.first %}w-7 bg-white{% else %}w-2 bg-white/45 hover:bg-white/80{% endif %}"
+          aria-label="Banner {{ loop.index }}"
+        ></button>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% endif %}
+
+<!-- Filter & Sort Toolbar -->
+<div id="catalog" class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="{{ url_for('index', q=search, sort=sort) }}"
+       class="px-3.5 py-1.5 rounded-full text-xs font-semibold {% if not active_category and not size_filter %}bg-slate-900 text-white{% else %}bg-white border border-slate-200 text-slate-700 hover:border-slate-400{% endif %}">
+      All ({{ products|length }})
+    </a>
+    {% for cat in categories %}
+      <a href="{{ url_for('index', category=cat, q=search, sort=sort) }}"
+         class="px-3.5 py-1.5 rounded-full text-xs font-semibold {% if active_category == cat %}bg-slate-900 text-white{% else %}bg-white border border-slate-200 text-slate-700 hover:border-slate-400{% endif %}">
+        {{ cat }}
+      </a>
+    {% endfor %}
+    <a href="{{ url_for('index', size='big', q=search, sort=sort) }}"
+       class="px-3.5 py-1.5 rounded-full text-xs font-semibold {% if size_filter == 'big' %}bg-rose-600 text-white{% else %}bg-rose-50 border border-rose-200 text-rose-700{% endif %}">
+      Big Sizes (3XL–5XL)
+    </a>
+  </div>
+
+  <!-- Sort Dropdown -->
+  <form method="get" action="{{ url_for('index') }}" class="flex items-center gap-2">
+    {% if active_category %}<input type="hidden" name="category" value="{{ active_category }}" />{% endif %}
+    {% if search %}<input type="hidden" name="q" value="{{ search }}" />{% endif %}
+    {% if size_filter %}<input type="hidden" name="size" value="{{ size_filter }}" />{% endif %}
+    <label class="text-xs text-slate-500 font-medium">Sort:</label>
+    <select name="sort" onchange="this.form.submit()" class="px-3 py-1.5 text-xs font-semibold bg-white border border-slate-200 rounded-lg">
+      <option value="newest" {% if sort == 'newest' %}selected{% endif %}>Recommended / Newest</option>
+      <option value="price_asc" {% if sort == 'price_asc' %}selected{% endif %}>Price: Low to High</option>
+      <option value="price_desc" {% if sort == 'price_desc' %}selected{% endif %}>Price: High to Low</option>
+      <option value="rating" {% if sort == 'rating' %}selected{% endif %}>Customer Rating</option>
+    </select>
+  </form>
+</div>
+
+<!-- Product Grid -->
+{% if products %}
+  <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+    {% for p in products %}
+      {% set discount = (((p.mrp - p.price) / p.mrp) * 100)|round|int if p.mrp > p.price else 0 %}
+      <div class="group bg-white rounded-2xl border border-slate-200/80 overflow-hidden hover:shadow-md transition relative flex flex-col">
+        <div class="relative aspect-[3/4] bg-slate-100 overflow-hidden">
+          <a href="{{ url_for('product_detail', sku=p.sku) }}">
+            <img src="{{ p.image_url }}" alt="{{ p.name }}" class="w-full h-full object-cover group-hover:scale-105 transition duration-500" />
+          </a>
+
+          <div class="absolute bottom-2.5 left-2.5 bg-white/95 backdrop-blur px-2 py-0.5 rounded text-[11px] font-bold flex items-center gap-1 shadow-sm">
+            <span>{{ p.rating }}</span>
+            <span class="text-emerald-600">★</span>
+          </div>
+
+          <!-- Three-Dot (⋮) Card Action Menu -->
+          <div class="absolute top-2.5 right-2.5" data-menu-container>
+            <button
+              type="button"
+              onclick="toggleDropdown(this)"
+              class="w-8 h-8 rounded-full bg-white/90 hover:bg-white shadow flex items-center justify-center text-slate-700"
+              aria-label="Product options"
+            >
+              <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M10 6a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 5.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 5.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3z" />
+              </svg>
+            </button>
+
+            <div class="hidden absolute right-0 mt-1.5 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-20 text-xs font-medium" data-menu-panel>
+              <button
+                type="button"
+                onclick='openQuickView({{ {"sku": p.sku, "brand": p.brand, "name": p.name, "price": p.price, "mrp": p.mrp, "image_url": p.image_url, "sizes": p.sizes, "description": p.description}|tojson }})'
+                class="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-800"
+              >
+                Quick View & Select Size
+              </button>
+              <form method="post" action="{{ url_for('toggle_wishlist', sku=p.sku) }}">
+                <button type="submit" class="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-800">
+                  {% if p.sku in wishlist_skus %}Remove from Wishlist{% else %}Save to Wishlist{% endif %}
+                </button>
+              </form>
+              <button
+                type="button"
+                onclick="copyText('{{ url_for('product_detail', sku=p.sku, _external=True) }}', 'Product link copied!')"
+                class="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-700"
+              >
+                Share Product Link
+              </button>
+              <button
+                type="button"
+                onclick="copyText('{{ p.sku }}', 'SKU {{ p.sku }} copied!')"
+                class="w-full text-left px-3.5 py-2 hover:bg-slate-50 text-slate-500"
+              >
+                Copy SKU ({{ p.sku }})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-3.5 flex-1 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-extrabold text-slate-900">{{ p.brand }}</p>
+              <form method="post" action="{{ url_for('toggle_wishlist', sku=p.sku) }}">
+                <button type="submit" class="text-xs {% if p.sku in wishlist_skus %}text-rose-600{% else %}text-slate-300 hover:text-rose-500{% endif %}">
+                  ♥
+                </button>
+              </form>
+            </div>
+            <a href="{{ url_for('product_detail', sku=p.sku) }}" class="text-xs text-slate-500 line-clamp-1 hover:text-slate-900 mt-0.5">
+              {{ p.name }}
+            </a>
+          </div>
+
+          <div class="mt-2.5">
+            <div class="flex items-baseline gap-1.5 flex-wrap">
+              <span class="text-sm font-extrabold text-slate-900">₹{{ "%.0f"|format(p.price) }}</span>
+              {% if discount > 0 %}
+                <span class="text-xs text-slate-400 line-through">₹{{ "%.0f"|format(p.mrp) }}</span>
+                <span class="text-[11px] font-bold text-rose-600">({{ discount }}% OFF)</span>
+              {% endif %}
+            </div>
+            <p class="text-[11px] text-slate-400 mt-1 truncate">Sizes: {{ p.sizes }}</p>
+          </div>
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="bg-white border border-slate-200 rounded-2xl p-12 text-center text-sm text-slate-500">
+    No matching products found. <a href="{{ url_for('index') }}" class="underline font-semibold text-slate-900">Reset filters</a>.
+  </div>
+{% endif %}
+
+<!-- Quick View Modal -->
+<div id="quickViewModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+  <div class="absolute inset-0 bg-black/60" onclick="closeQuickView()"></div>
+  <div class="relative bg-white rounded-2xl max-w-2xl w-full overflow-hidden shadow-2xl grid grid-cols-1 md:grid-cols-2 z-10">
+    <img id="qvImage" src="" alt="" class="w-full h-72 md:h-full object-cover bg-slate-100" />
+    <div class="p-6 flex flex-col justify-between">
+      <div>
+        <div class="flex justify-between items-start">
+          <p id="qvBrand" class="text-xs font-extrabold uppercase text-rose-600"></p>
+          <button onclick="closeQuickView()" class="text-slate-400 hover:text-slate-700 text-sm">✕</button>
+        </div>
+        <h3 id="qvName" class="text-lg font-bold text-slate-900 mt-1"></h3>
+        <p id="qvPrice" class="text-xl font-extrabold text-slate-900 mt-2"></p>
+        <p id="qvDesc" class="text-xs text-slate-500 mt-3 leading-relaxed"></p>
+
+        <form method="post" action="{{ url_for('add_to_cart') }}" class="mt-5 space-y-4">
+          <input type="hidden" name="sku" id="qvSku" />
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1.5">Select Size</label>
+            <select name="size" id="qvSizes" class="w-full px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg"></select>
+          </div>
+          <button type="submit" class="w-full py-3 rounded-xl bg-rose-600 text-white text-xs font-bold hover:bg-rose-700">
+            Add to Bag
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Animated Promo Banner Carousel
+  const slides = document.querySelectorAll('[data-slide]');
+  const dots = document.querySelectorAll('[data-dot]');
+  let currentSlide = 0;
+  let slideTimer = null;
+
+  function goToSlide(index) {
+    if (slides.length <= 1) return;
+    currentSlide = (index + slides.length) % slides.length;
+
+    slides.forEach((slide, i) => {
+      if (i === currentSlide) {
+        slide.classList.remove('opacity-0', 'scale-105', 'absolute', 'inset-0', 'pointer-events-none', 'z-0');
+        slide.classList.add('opacity-100', 'scale-100', 'relative', 'z-10');
+      } else {
+        slide.classList.remove('opacity-100', 'scale-100', 'relative', 'z-10');
+        slide.classList.add('opacity-0', 'scale-105', 'absolute', 'inset-0', 'pointer-events-none', 'z-0');
+      }
+    });
+
+    dots.forEach((dot, i) => {
+      if (i === currentSlide) {
+        dot.classList.remove('w-2', 'bg-white/45');
+        dot.classList.add('w-7', 'bg-white');
+      } else {
+        dot.classList.remove('w-7', 'bg-white');
+        dot.classList.add('w-2', 'bg-white/45');
+      }
+    });
+  }
+
+  function stepSlide(dir) {
+    goToSlide(currentSlide + dir);
+    restartSlideTimer();
+  }
+
+  function restartSlideTimer() {
+    if (slideTimer) clearInterval(slideTimer);
+    if (slides.length > 1) {
+      slideTimer = setInterval(() => goToSlide(currentSlide + 1), 4500);
+    }
+  }
+
+  restartSlideTimer();
+
+  function openQuickView(item) {
+    document.getElementById('qvImage').src = item.image_url;
+    document.getElementById('qvBrand').textContent = item.brand + ' • ' + item.sku;
+    document.getElementById('qvName').textContent = item.name;
+    document.getElementById('qvPrice').textContent = '₹' + Math.round(item.price);
+    document.getElementById('qvDesc').textContent = item.description;
+    document.getElementById('qvSku').value = item.sku;
+
+    const select = document.getElementById('qvSizes');
+    select.innerHTML = '';
+    item.sizes.split(',').forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s.trim();
+      opt.textContent = s.trim();
+      select.appendChild(opt);
+    });
+
+    document.getElementById('quickViewModal').classList.remove('hidden');
+  }
+  function closeQuickView() {
+    document.getElementById('quickViewModal').classList.add('hidden');
+  }
+</script>
+{% endblock %}
