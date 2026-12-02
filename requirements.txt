@@ -1,4 +1,2 @@
-@"
 flask
 gunicorn
-"@ | Set-Content -Encoding utf8 requirements.txt
