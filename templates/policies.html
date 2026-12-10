@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="bg-white p-6 md:p-8 rounded-xl shadow-sm border border-slate-200 space-y-6">
+    <div>
+        <h1 class="text-2xl font-bold text-slate-900">Store Rules, Regulations & Policies</h1>
+        <p class="text-sm text-slate-500 mt-1">Transparent guidelines for shopping at {{ store.brand }}.</p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm">
+        <div class="p-4 rounded-lg bg-slate-50 border">
+            <h2 class="font-bold text-slate-900 mb-2">1. Exchange & Tailoring Rule</h2>
+            <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                <li><strong>7-Day Exchange Policy:</strong> Unwashed, unworn items with original tags intact can be exchanged within 7 days of purchase/delivery.</li>
+                <li><strong>Tailored Material Non-Returnable:</strong> Once fabric or garments are tailored/altered to measurement, they are strictly non-returnable.</li>
+            </ul>
+        </div>
+
+        <div class="p-4 rounded-lg bg-slate-50 border">
+            <h2 class="font-bold text-slate-900 mb-2">2. Shipping & PIN Verification</h2>
+            <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                <li><strong>Address Matching:</strong> PIN code must match the entered State, City, and Area/Locality at checkout.</li>
+                <li><strong>Local Delivery:</strong> Free delivery for local PIN codes (424001–424005).</li>
+                <li><strong>Pan-India Shipping:</strong> Free on orders of ₹1,000 or above; ₹80 shipping fee applies below ₹1,000.</li>
+            </ul>
+        </div>
+
+        <div class="p-4 rounded-lg bg-slate-50 border">
+            <h2 class="font-bold text-slate-900 mb-2">3. Stock & Order Accuracy</h2>
+            <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                <li>Cart quantities cannot exceed live available stock.</li>
+                <li>Low-stock items are highlighted so customers can reserve sizes quickly.</li>
+            </ul>
+        </div>
+
+        <div class="p-4 rounded-lg bg-slate-50 border">
+            <h2 class="font-bold text-slate-900 mb-2">4. Account & Admin Security</h2>
+            <ul class="list-disc pl-5 space-y-1.5 text-slate-700">
+                <li>Customers can reset passwords via their registered phone number.</li>
+                <li>Only the Primary Owner can create or revoke dedicated Staff Admin login credentials.</li>
+            </ul>
+        </div>
+    </div>
+</div>
+{% endblock %}

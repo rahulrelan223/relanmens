@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ store.brand }} — Official Storefront</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+    <!-- Top Offer Strip -->
+    <div class="bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-slate-950 text-[11px] sm:text-xs font-bold py-1.5 px-3 sm:px-4 text-center">
+        {{ store.brand }} &bull; Free Delivery in Dhule (424001–424005) &amp; Free Pan-India Shipping above ₹1,000 &bull; 3XL–5XL &amp; Up to 50 Waist
+    </div>
+
+    <!-- Navbar -->
+    <nav class="bg-slate-950 text-white shadow-lg sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3">
+            <div class="flex items-center justify-between gap-2 sm:gap-4">
+                <a href="{{ url_for('index') }}" class="text-base sm:text-xl font-extrabold tracking-wider uppercase text-amber-400 flex items-center gap-2 shrink-0">
+                    <span>{{ store.brand }}</span>
+                </a>
+
+                <!-- Desktop Search Bar -->
+                <form action="{{ url_for('index') }}" method="GET" class="hidden md:flex flex-1 max-w-md">
+                    <input type="text" name="q" placeholder="Search shirts, ethnic, 3XL-5XL, SKU..."
+                           class="w-full px-3 py-2 rounded-l-lg text-slate-900 text-sm focus:outline-none">
+                    <button type="submit" class="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold px-4 py-2 rounded-r-lg text-sm transition">
+                        Search
+                    </button>
+                </form>
+
+                <!-- Quick Mobile Cart + Menu Button -->
+                <div class="flex items-center gap-2 md:hidden">
+                    <a href="{{ url_for('view_cart') }}" aria-label="Cart"
+                       class="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg text-xs font-semibold">
+                        <span>Cart</span>
+                        <span class="bg-amber-500 text-slate-950 text-[11px] font-extrabold px-1.5 py-0.5 rounded-full">
+                            {{ session.get('cart', {})|length }}
+                        </span>
+                    </a>
+                    <button type="button" onclick="toggleMobileNav()" aria-label="Toggle Menu"
+                            class="w-10 h-10 flex items-center justify-center rounded-lg bg-slate-900 border border-slate-800 text-slate-200 hover:text-amber-400">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- Desktop Nav Links -->
+                <div class="hidden md:flex flex-wrap items-center gap-4 text-sm font-medium">
+                    <a href="{{ url_for('index') }}" class="hover:text-amber-400 py-1.5 transition">Shop</a>
+                    <a href="{{ url_for('support') }}" class="hover:text-amber-400 py-1.5 transition">Support</a>
+                    <a href="{{ url_for('policies') }}" class="hover:text-amber-400 py-1.5 transition">Policies</a>
+
+                    {% if session.get('user_id') %}
+                    <a href="{{ url_for('view_wishlist') }}" class="hover:text-amber-400 py-1.5 flex items-center gap-1 transition">
+                        Wishlist
+                        <span class="bg-rose-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">{{ wishlist_count }}</span>
+                    </a>
+                    {% endif %}
+
+                    <a href="{{ url_for('view_cart') }}" class="hover:text-amber-400 py-1.5 flex items-center gap-1 transition">
+                        Cart
+                        <span class="bg-amber-500 text-slate-950 text-xs font-bold px-2 py-0.5 rounded-full">
+                            {{ session.get('cart', {})|length }}
+                        </span>
+                    </a>
+
+                    {% if session.get('user_id') %}
+                        {% if session.get('role') in ['super_admin', 'staff_admin'] %}
+                            <a href="{{ url_for('admin_dashboard') }}" class="bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 rounded-lg text-white font-semibold transition">
+                                Admin Panel
+                            </a>
+                        {% else %}
+                            <a href="{{ url_for('my_orders') }}" class="hover:text-amber-400 py-1.5 transition">My Orders</a>
+                        {% endif %}
+                        <span class="text-slate-300 text-xs bg-slate-800 px-2.5 py-1.5 rounded-lg">{{ session.get('user_name') }}</span>
+                        <a href="{{ url_for('logout') }}" class="text-red-400 hover:text-red-300 py-1.5 transition">Logout</a>
+                    {% else %}
+                        <a href="{{ url_for('auth') }}" class="bg-amber-500 text-slate-950 px-3.5 py-2 rounded-lg font-bold hover:bg-amber-400 transition">
+                            Login / Register
+                        </a>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Mobile Search Bar -->
+            <form action="{{ url_for('index') }}" method="GET" class="mt-2.5 flex md:hidden">
+                <input type="text" name="q" placeholder="Search shirts, ethnic, 3XL-5XL, SKU..."
+                       class="w-full px-3 py-2 rounded-l-lg text-slate-900 text-sm focus:outline-none">
+                <button type="submit" class="bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold px-4 py-2 rounded-r-lg text-sm">
+                    Search
+                </button>
+            </form>
+
+            <!-- Collapsible Mobile Drawer Menu -->
+            <div id="mobile-nav-drawer" class="hidden md:hidden mt-3 pt-3 border-t border-slate-800 space-y-1.5 text-sm font-medium pb-1">
+                <a href="{{ url_for('index') }}" class="block px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">Shop Catalog</a>
+                <a href="{{ url_for('support') }}" class="block px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">Support</a>
+                <a href="{{ url_for('policies') }}" class="block px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">Policies</a>
+
+                {% if session.get('user_id') %}
+                <a href="{{ url_for('view_wishlist') }}" class="flex items-center justify-between px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">
+                    <span>Wishlist</span>
+                    <span class="bg-rose-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">{{ wishlist_count }}</span>
+                </a>
+                {% endif %}
+
+                {% if session.get('user_id') %}
+                    {% if session.get('role') in ['super_admin', 'staff_admin'] %}
+                        <a href="{{ url_for('admin_dashboard') }}" class="block px-3 py-2.5 rounded-lg bg-emerald-600 text-white font-semibold">
+                            Admin Panel
+                        </a>
+                    {% else %}
+                        <a href="{{ url_for('my_orders') }}" class="block px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">My Orders</a>
+                    {% endif %}
+                    <div class="pt-2 mt-2 border-t border-slate-800 flex items-center justify-between px-3 py-1">
+                        <span class="text-slate-400 text-xs">{{ session.get('user_name') }}</span>
+                        <a href="{{ url_for('logout') }}" class="text-red-400 hover:text-red-300 text-xs font-semibold py-1">Logout</a>
+                    </div>
+                {% else %}
+                    <div class="pt-2">
+                        <a href="{{ url_for('auth') }}" class="block text-center bg-amber-500 text-slate-950 px-4 py-2.5 rounded-lg font-bold hover:bg-amber-400">
+                            Login / Register
+                        </a>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </nav>
+
+    <!-- Flash Messages -->
+    <div class="max-w-7xl mx-auto w-full px-3 sm:px-4 mt-3 sm:mt-4">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                {% for category, message in messages %}
+                    <div class="p-3 mb-3 rounded-xl text-xs sm:text-sm font-medium
+                        {% if category == 'success' %}bg-emerald-100 text-emerald-800 border border-emerald-300
+                        {% elif category == 'danger' %}bg-red-100 text-red-800 border border-red-300
+                        {% else %}bg-amber-100 text-amber-800 border border-amber-300{% endif %}">
+                        {{ message }}
+                    </div>
+                {% endfor %}
+            {% endif %}
+        {% endwith %}
+    </div>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl mx-auto w-full px-3 sm:px-4 py-4 sm:py-6">
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- Store Details Footer -->
+    <footer class="bg-slate-950 text-slate-300 text-xs py-8 mt-10 sm:mt-12 border-t border-slate-800">
+        <div class="max-w-7xl mx-auto px-4 grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div>
+                <h3 class="text-amber-400 font-bold uppercase text-sm mb-2">{{ store.brand }}</h3>
+                <p class="text-slate-400">Complete men's wear showroom for formals, festive Indo-Western &amp; Jodhpuri sets, kids' wear, and big sizes (3XL–5XL &amp; up to 50 waist).</p>
+            </div>
+            <div>
+                <h4 class="text-white font-semibold uppercase mb-2">Store Location &amp; Timings</h4>
+                <p>{{ store.address }}</p>
+                <p class="mt-1 text-slate-400">{{ store.hours }}</p>
+                <p class="mt-1 text-slate-400">Helpline: {{ store.phone }}</p>
+            </div>
+            <div>
+                <h4 class="text-white font-semibold uppercase mb-2">Customer Info</h4>
+                <ul class="space-y-1.5">
+                    <li><a href="{{ url_for('support') }}" class="hover:text-amber-400">Support &amp; Help Center</a></li>
+                    <li><a href="{{ url_for('policies') }}" class="hover:text-amber-400">7-Day Exchange &amp; Tailoring Rules</a></li>
+                    <li><a href="{{ url_for('my_orders') }}" class="hover:text-amber-400">Track Your Orders</a></li>
+                </ul>
+            </div>
+        </div>
+        <div class="max-w-7xl mx-auto px-4 mt-6 pt-4 border-t border-slate-800 text-center text-slate-500">
+            &copy; 2026 {{ store.brand }}. Note: Once material is tailored, it is non-returnable.
+        </div>
+    </footer>
+
+    <script>
+        function toggleMobileNav() {
+            const drawer = document.getElementById('mobile-nav-drawer');
+            if (drawer) drawer.classList.toggle('hidden');
+        }
+    </script>
+</body>
+</html>

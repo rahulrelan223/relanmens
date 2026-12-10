@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Invoice #{{ order.id }} — {{ store.brand }}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @media print {
+            .no-print { display: none !important; }
+            body { background: #fff !important; }
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-900 p-6">
+    <div class="max-w-3xl mx-auto mb-4 flex justify-between items-center no-print">
+        <a href="javascript:history.back()" class="text-sm font-semibold text-slate-600 hover:text-slate-900">&larr; Back</a>
+        <button onclick="window.print()" class="bg-slate-900 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-amber-500 hover:text-slate-950">
+            Print / Save PDF Invoice
+        </button>
+    </div>
+
+    <div class="max-w-3xl mx-auto bg-white p-8 rounded-xl shadow border border-slate-200">
+        <div class="flex justify-between items-start border-b pb-6">
+            <div>
+                <h1 class="text-2xl font-extrabold uppercase tracking-wide text-slate-900">{{ store.brand }}</h1>
+                <p class="text-xs text-slate-600 mt-1">{{ store.address }}</p>
+                <p class="text-xs text-slate-600">Helpline: {{ store.phone }}</p>
+            </div>
+            <div class="text-right">
+                <span class="bg-slate-900 text-amber-400 text-xs font-bold uppercase px-3 py-1 rounded">Retail Invoice</span>
+                <p class="text-sm font-bold mt-2">Order #{{ order.id }}</p>
+                <p class="text-xs text-slate-500">Date: {{ order.order_date }}</p>
+                <p class="text-xs font-semibold text-emerald-700 mt-1">Status: {{ order.status }}</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-6 py-6 border-b text-xs">
+            <div>
+                <h2 class="font-bold uppercase text-slate-400 mb-1">Billed & Shipped To</h2>
+                <p class="font-bold text-sm text-slate-900">{{ order.customer_name }}</p>
+                <p class="text-slate-700 mt-0.5">Phone: {{ order.phone }}</p>
+                <p class="text-slate-700 mt-0.5">{{ order.street_address }}, {{ order.area }}</p>
+                <p class="text-slate-700">{{ order.city }}, {{ order.state }} — <strong>{{ order.pincode }}</strong></p>
+            </div>
+            <div class="text-right">
+                <h2 class="font-bold uppercase text-slate-400 mb-1">Payment Details</h2>
+                <p class="font-semibold text-slate-800">{{ order.payment_method }}</p>
+                {% if order.payment_ref %}
+                    <p class="text-slate-600 mt-0.5">UPI Ref: {{ order.payment_ref }}</p>
+                {% endif %}
+                {% if order.coupon_code %}
+                    <p class="text-emerald-700 font-semibold mt-0.5">Coupon Applied: {{ order.coupon_code }}</p>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="py-6 border-b">
+            <h2 class="text-xs font-bold uppercase text-slate-400 mb-3">Order Items</h2>
+            <div class="space-y-2 text-sm">
+                {% for line in order.items_summary.split(' | ') %}
+                <div class="flex justify-between py-1.5 border-b border-dashed border-slate-200">
+                    <span>{{ line }}</span>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="pt-6 flex justify-end">
+            <div class="w-64 space-y-2 text-sm">
+                {% if order.discount_amount > 0 %}
+                <div class="flex justify-between text-emerald-700">
+                    <span>Coupon Discount ({{ order.coupon_code }})</span>
+                    <span>- ₹{{ "%.2f"|format(order.discount_amount) }}</span>
+                </div>
+                {% endif %}
+                <div class="flex justify-between text-slate-600">
+                    <span>Shipping Fee</span>
+                    <span>{{ 'FREE' if order.shipping_fee == 0 else '₹' + "%.2f"|format(order.shipping_fee) }}</span>
+                </div>
+                <div class="flex justify-between text-lg font-extrabold text-slate-900 pt-2 border-t">
+                    <span>Grand Total</span>
+                    <span>₹{{ "%.2f"|format(order.total_amount) }}</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-8 pt-4 border-t text-[11px] text-slate-500">
+            <p><strong>Store Policy:</strong> 7-Day exchange on unwashed items with original tags intact. Once material is tailored/altered, it is strictly non-returnable.</p>
+        </div>
+    </div>
+</body>
+</html>

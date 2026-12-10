@@ -1,0 +1,175 @@
+{% extends 'base.html' %}
+{% block content %}
+
+<!-- Dynamic Admin Promotional Advertisement Banners -->
+{% if banners %}
+<div class="grid grid-cols-1 {% if banners|length > 1 %}lg:grid-cols-2{% endif %} gap-3.5 sm:gap-4 mb-5 sm:mb-6">
+    {% for b in banners %}
+    <div class="rounded-2xl p-4 sm:p-6 text-white shadow-md flex flex-col justify-between
+        {% if b.theme == 'emerald' %}bg-gradient-to-r from-emerald-900 via-emerald-800 to-teal-900
+        {% elif b.theme == 'indigo' %}bg-gradient-to-r from-indigo-950 via-slate-900 to-indigo-900
+        {% else %}bg-gradient-to-r from-slate-950 via-slate-900 to-amber-950{% endif %}">
+        <div>
+            <span class="inline-block bg-amber-400 text-slate-950 text-[10px] sm:text-[11px] font-extrabold uppercase px-2.5 py-0.5 rounded-full mb-2">
+                {{ b.tag }}
+            </span>
+            <h2 class="text-lg sm:text-xl md:text-2xl font-extrabold leading-snug">{{ b.title }}</h2>
+            <p class="text-slate-200 text-xs sm:text-sm mt-1.5">{{ b.subtitle }}</p>
+        </div>
+        <div class="mt-4">
+            <a href="{{ url_for('index', category=b.cta_category) if b.cta_category else '#catalog' }}"
+               class="inline-block bg-white text-slate-950 hover:bg-amber-400 active:bg-amber-500 font-bold text-xs px-4 py-2.5 rounded-lg transition">
+                {{ b.cta_text }} &rarr;
+            </a>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+
+<!-- Store Highlights Header (PIN Verification Removed) -->
+<div class="bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200 mb-5 sm:mb-6">
+    <div class="flex flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-semibold text-slate-700 mb-2.5">
+        <span class="bg-amber-100 text-amber-900 px-2.5 sm:px-3 py-1 rounded-full">7-Day Easy Exchange</span>
+        <span class="bg-emerald-100 text-emerald-900 px-2.5 sm:px-3 py-1 rounded-full">Free Local Delivery (Dhule 424001–424005)</span>
+        <span class="bg-slate-100 text-slate-800 px-2.5 sm:px-3 py-1 rounded-full">3XL–5XL &amp; Up to 50 Waist</span>
+    </div>
+    <h1 class="text-lg sm:text-xl md:text-2xl font-bold text-slate-900">Explore {{ store.brand }} Online Catalog</h1>
+    <p class="text-xs text-slate-500 mt-1">Tap any product photo or title to inspect full details, sizes, and customer reviews.</p>
+</div>
+
+<!-- Category, Size Quick-Filters & Sorting Bar -->
+<div id="catalog" class="bg-white p-3.5 sm:p-4 rounded-xl border border-slate-200 mb-5 sm:mb-6 flex flex-col md:flex-row md:justify-between md:items-center gap-3">
+    <div class="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1 md:flex-wrap md:overflow-visible md:pb-0">
+        <a href="{{ url_for('index') }}"
+           class="shrink-0 px-3.5 py-2 rounded-full text-xs font-bold transition {% if not selected_cat and not selected_size %}bg-slate-900 text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">
+            All
+        </a>
+        {% for cat in categories %}
+            <a href="{{ url_for('index', category=cat, size=selected_size, sort=sort_by) }}"
+               class="shrink-0 px-3.5 py-2 rounded-full text-xs font-bold transition {% if selected_cat == cat %}bg-slate-900 text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">
+                {{ cat }}
+            </a>
+        {% endfor %}
+
+        <span class="shrink-0 text-slate-300 mx-0.5">|</span>
+        <span class="shrink-0 text-[11px] font-bold uppercase text-slate-400">Sizes:</span>
+        {% for sz in ['M', 'L', 'XL', '3XL', '4XL', '5XL', '46', '50'] %}
+            <a href="{{ url_for('index', category=selected_cat, size=sz, sort=sort_by) }}"
+               class="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition {% if selected_size == sz %}bg-amber-500 border-amber-500 text-slate-950{% else %}bg-white border-slate-200 text-slate-600 hover:border-slate-400{% endif %}">
+                {{ sz }}
+            </a>
+        {% endfor %}
+    </div>
+
+    <form action="{{ url_for('index') }}" method="GET" class="flex items-center justify-between md:justify-end gap-2 text-xs shrink-0">
+        {% if selected_cat %}<input type="hidden" name="category" value="{{ selected_cat }}">{% endif %}
+        {% if selected_size %}<input type="hidden" name="size" value="{{ selected_size }}">{% endif %}
+        <label for="sortSelect" class="font-bold text-slate-500 uppercase">Sort:</label>
+        <select id="sortSelect" name="sort" onchange="this.form.submit()"
+                class="flex-1 md:flex-none border border-slate-300 rounded-lg px-3 py-2 bg-slate-50 font-semibold text-slate-800 focus:outline-none">
+            <option value="newest" {% if sort_by == 'newest' %}selected{% endif %}>Newest Arrivals</option>
+            <option value="price_asc" {% if sort_by == 'price_asc' %}selected{% endif %}>Price: Low to High</option>
+            <option value="price_desc" {% if sort_by == 'price_desc' %}selected{% endif %}>Price: High to Low</option>
+            <option value="rating" {% if sort_by == 'rating' %}selected{% endif %}>Top Customer Rated</option>
+        </select>
+    </form>
+</div>
+
+<!-- Product Grid -->
+<div class="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
+    {% for p in products %}
+    <div class="bg-white rounded-xl shadow-sm hover:shadow-md transition border border-slate-200 overflow-hidden flex flex-col justify-between group">
+        <div>
+            <!-- Clickable Product Image -->
+            <div class="h-44 sm:h-56 bg-slate-100 relative flex items-center justify-center overflow-hidden">
+                <a href="{{ url_for('product_detail', product_id=p.id) }}" class="w-full h-full flex items-center justify-center">
+                    {% if p.image %}
+                        <img src="{{ p.image | product_image_url }}" alt="{{ p.name }}"
+                             class="object-cover w-full h-full group-hover:scale-105 transition duration-300">
+                    {% else %}
+                        <div class="text-center px-3">
+                            <span class="block text-[10px] sm:text-xs uppercase font-bold text-amber-700">{{ p.category }}</span>
+                            <span class="text-slate-600 text-xs sm:text-sm font-semibold">{{ p.sku }}</span>
+                            <span class="block text-[10px] sm:text-[11px] text-slate-400 mt-1">Tap to View Details</span>
+                        </div>
+                    {% endif %}
+                </a>
+
+                <!-- Showcase / Low-Stock Badges -->
+                <div class="absolute top-2 left-2 flex flex-col gap-1 max-w-[75%]">
+                    {% if p.badge %}
+                        <span class="bg-slate-900/90 text-amber-400 text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded truncate">
+                            {{ p.badge }}
+                        </span>
+                    {% endif %}
+                    {% if p.stock == 0 %}
+                        <span class="bg-red-600 text-white text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded">Out of Stock</span>
+                    {% elif p.stock <= 5 %}
+                        <span class="bg-red-100 text-red-700 border border-red-300 text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded">
+                            Only {{ p.stock }} left
+                        </span>
+                    {% endif %}
+                </div>
+
+                <!-- Wishlist Toggle Button -->
+                {% if session.get('user_id') %}
+                <form action="{{ url_for('toggle_wishlist', product_id=p.id) }}" method="POST" class="absolute top-1.5 right-1.5">
+                    <button type="submit" aria-label="Save to Wishlist" title="Save to Wishlist"
+                            class="w-10 h-10 sm:w-9 sm:h-9 rounded-full bg-white/95 hover:bg-white shadow flex items-center justify-center text-base transition
+                            {% if p.id in wishlisted_ids %}text-rose-600{% else %}text-slate-400 hover:text-rose-500{% endif %}">
+                        &#9829;
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+
+            <div class="p-3 sm:p-4">
+                <div class="flex justify-between items-center gap-1 text-[10px] sm:text-xs">
+                    <span class="font-semibold text-amber-600 uppercase truncate">{{ p.category }}</span>
+                    <span class="text-amber-500 font-bold shrink-0">
+                        &#9733; {{ p.avg_rating if p.review_count > 0 else 'New' }}
+                        <span class="text-slate-400 font-normal">({{ p.review_count }})</span>
+                    </span>
+                </div>
+
+                <a href="{{ url_for('product_detail', product_id=p.id) }}" class="block font-bold text-xs sm:text-sm text-slate-900 hover:text-amber-600 mt-1 line-clamp-2">
+                    {{ p.name }}
+                </a>
+                <p class="hidden sm:block text-xs text-slate-500 mt-1 line-clamp-2">{{ p.description }}</p>
+
+                <div class="flex justify-between items-center mt-2 sm:mt-3">
+                    <p class="text-sm sm:text-lg font-extrabold text-slate-900">₹{{ "%.0f"|format(p.price) if p.price % 1 == 0 else "%.2f"|format(p.price) }}</p>
+                    <a href="{{ url_for('product_detail', product_id=p.id) }}" class="text-[11px] sm:text-xs font-semibold text-slate-600 hover:text-amber-600 underline">
+                        Details
+                    </a>
+                </div>
+            </div>
+        </div>
+
+        <form action="{{ url_for('add_to_cart', product_id=p.id) }}" method="POST" class="p-3 sm:p-4 pt-0 border-t border-slate-100 mt-1 sm:mt-2">
+            <div class="flex gap-1.5 sm:gap-2 mt-2.5 sm:mt-3">
+                <select name="size" aria-label="Select size"
+                        class="border border-slate-300 rounded-lg px-2 py-2 text-xs sm:text-sm bg-slate-50 flex-1 min-w-0 focus:outline-none">
+                    {% for sz in p.sizes.split(',') %}
+                        <option value="{{ sz.strip() }}">{{ sz.strip() }}</option>
+                    {% endfor %}
+                </select>
+                <input type="number" name="qty" value="1" min="1" max="{{ p.stock }}" aria-label="Quantity"
+                       class="border border-slate-300 rounded-lg px-1.5 py-2 text-xs sm:text-sm w-12 sm:w-16 text-center focus:outline-none" {% if p.stock == 0 %}disabled{% endif %}>
+            </div>
+            <button type="submit" {% if p.stock == 0 %}disabled{% endif %}
+                    class="w-full mt-2.5 py-2.5 rounded-lg font-semibold text-xs sm:text-sm transition
+                    {% if p.stock == 0 %}bg-slate-300 text-slate-500 cursor-not-allowed{% else %}bg-slate-900 hover:bg-amber-500 hover:text-slate-950 active:bg-amber-600 text-white{% endif %}">
+                {% if p.stock == 0 %}Sold Out{% else %}Add to Cart{% endif %}
+            </button>
+        </form>
+    </div>
+    {% else %}
+    <div class="col-span-full bg-white p-8 rounded-xl border border-slate-200 text-center">
+        <p class="text-slate-500 text-sm">No stock added yet or no items match the selected filter.</p>
+        <a href="{{ url_for('index') }}" class="inline-block mt-3 bg-slate-900 text-white px-4 py-2 rounded-lg text-xs font-bold">Reset Filters</a>
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

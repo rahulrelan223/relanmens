@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1 class="text-xl sm:text-2xl font-bold text-slate-900 mb-4 sm:mb-6">My Saved Wishlist ({{ items|length }})</h1>
+
+{% if items %}
+<div class="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-6">
+    {% for p in items %}
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col justify-between">
+        <div>
+            <a href="{{ url_for('product_detail', product_id=p.id) }}" class="h-40 sm:h-48 bg-slate-100 flex items-center justify-center overflow-hidden">
+                {% if p.image %}
+                    <img src="{{ p.image | product_image_url }}" alt="{{ p.name }}" class="object-cover w-full h-full">
+                {% else %}
+                    <span class="text-slate-500 text-xs sm:text-sm font-semibold px-2 text-center">{{ p.category }} &bull; {{ p.sku }}</span>
+                {% endif %}
+            </a>
+            <div class="p-3 sm:p-4">
+                <a href="{{ url_for('product_detail', product_id=p.id) }}" class="font-bold text-xs sm:text-sm text-slate-900 hover:text-amber-600 line-clamp-2">{{ p.name }}</a>
+                <p class="text-sm sm:text-lg font-extrabold text-slate-900 mt-1.5 sm:mt-2">₹{{ "%.2f"|format(p.price) }}</p>
+            </div>
+        </div>
+        <div class="p-3 sm:p-4 pt-0 space-y-2">
+            <form action="{{ url_for('add_to_cart', product_id=p.id) }}" method="POST" class="flex flex-col sm:flex-row gap-1.5 sm:gap-2">
+                <select name="size" aria-label="Select size" class="border border-slate-300 rounded-lg px-2 py-1.5 text-xs bg-slate-50 flex-1 min-w-0">
+                    {% for sz in p.sizes.split(',') %}
+                        <option value="{{ sz.strip() }}">{{ sz.strip() }}</option>
+                    {% endfor %}
+                </select>
+                <input type="hidden" name="qty" value="1">
+                <button type="submit" class="bg-slate-900 text-white px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold hover:bg-amber-500 hover:text-slate-950 active:bg-amber-600 transition">
+                    Move to Cart
+                </button>
+            </form>
+            <form action="{{ url_for('toggle_wishlist', product_id=p.id) }}" method="POST">
+                <button type="submit" class="w-full text-xs text-red-600 hover:bg-red-50 rounded-lg py-1.5 font-medium transition">Remove</button>
+            </form>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<div class="bg-white p-6 sm:p-8 rounded-xl border border-slate-200 text-center">
+    <p class="text-slate-500 text-xs sm:text-sm mb-4">Your wishlist is empty. Tap the heart icon on any product to save it here.</p>
+    <a href="{{ url_for('index') }}" class="inline-block bg-slate-900 text-white px-5 py-2.5 rounded-lg text-xs sm:text-sm font-medium">Explore Catalog</a>
+</div>
+{% endif %}
+{% endblock %}

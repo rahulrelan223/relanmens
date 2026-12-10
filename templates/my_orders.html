@@ -1,0 +1,51 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1 class="text-2xl font-bold mb-6">My Order History</h1>
+<div class="space-y-4">
+    {% for o in orders %}
+    <div class="bg-white p-5 rounded-xl shadow-sm border border-slate-200 flex flex-col md:flex-row justify-between gap-4">
+        <div class="space-y-1">
+            <div class="flex items-center gap-3">
+                <span class="text-xs font-bold uppercase text-amber-600">Order #{{ o.id }} • {{ o.order_date }}</span>
+                <a href="{{ url_for('view_invoice', order_id=o.id) }}" class="text-xs font-bold text-slate-700 underline hover:text-amber-600">
+                    View / Print Invoice
+                </a>
+            </div>
+            <p class="font-semibold text-slate-900">{{ o.items_summary }}</p>
+            <p class="text-xs text-slate-600">
+                Deliver to: {{ o.street_address }}, {{ o.area }}, {{ o.city }}, {{ o.state }} — <strong>{{ o.pincode }}</strong>
+            </p>
+            <p class="text-xs text-slate-500">Payment: {{ o.payment_method }} {% if o.coupon_code %}• Coupon: {{ o.coupon_code }} (-₹{{ "%.2f"|format(o.discount_amount) }}){% endif %}</p>
+            {% if o.exchange_note %}
+                <p class="text-xs font-semibold text-indigo-700">Exchange Note: {{ o.exchange_note }}</p>
+            {% endif %}
+        </div>
+
+        <div class="text-left md:text-right flex flex-col justify-between items-start md:items-end gap-2">
+            <div>
+                <span class="inline-block px-3 py-1 rounded-full text-xs font-bold
+                    {% if o.status == 'Cancelled' %}bg-red-100 text-red-700
+                    {% elif o.status == 'Exchange Requested' %}bg-indigo-100 text-indigo-800
+                    {% else %}bg-emerald-100 text-emerald-800{% endif %}">
+                    {{ o.status }}
+                </span>
+                <p class="text-lg font-bold text-slate-900 mt-1">₹{{ "%.2f"|format(o.total_amount) }}</p>
+            </div>
+
+            {% if o.status == 'Confirmed' %}
+            <form action="{{ url_for('cancel_order', order_id=o.id) }}" method="POST">
+                <button type="submit" class="text-xs text-red-600 hover:underline font-semibold">Cancel Order</button>
+            </form>
+            {% elif o.status == 'Delivered' %}
+            <form action="{{ url_for('request_exchange', order_id=o.id) }}" method="POST" class="flex gap-1.5">
+                <input type="text" name="exchange_note" placeholder="New size needed (e.g. 3XL)" required class="border rounded px-2 py-1 text-xs">
+                <button type="submit" class="bg-slate-900 text-white px-2.5 py-1 rounded text-xs font-semibold">Request 7-Day Exchange</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+    {% else %}
+    <p class="text-slate-500">You haven't placed any orders yet.</p>
+    {% endfor %}
+</div>
+{% endblock %}

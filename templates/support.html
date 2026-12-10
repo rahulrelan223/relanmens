@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+    <div class="lg:col-span-2 bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+        <h1 class="text-2xl font-bold text-slate-900 mb-2">Support & Help Center</h1>
+        <p class="text-sm text-slate-600 mb-6">Need assistance with sizing (including 3XL–5XL & up to 50 waist), PIN-code delivery, or an order? Send us a message or visit {{ store.brand }}.</p>
+
+        <form method="POST" class="space-y-4 text-sm">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-600">Your Name</label>
+                    <input type="text" name="name" required class="w-full border rounded px-3 py-2 mt-1">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-600">Phone Number</label>
+                    <input type="text" name="phone" required class="w-full border rounded px-3 py-2 mt-1">
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold uppercase text-slate-600">Topic</label>
+                <select name="topic" class="w-full border rounded px-3 py-2 mt-1 bg-slate-50">
+                    <option>Size & Fit Guidance (Regular / Big Size / Ethnic)</option>
+                    <option>Delivery & PIN Code Verification</option>
+                    <option>7-Day Exchange Request</option>
+                    <option>Order Status & Billing</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold uppercase text-slate-600">How can we help?</label>
+                <textarea name="message" rows="4" required class="w-full border rounded px-3 py-2 mt-1"></textarea>
+            </div>
+            <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-white px-6 py-2.5 rounded font-semibold">
+                Submit Support Request
+            </button>
+        </form>
+    </div>
+
+    <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-fit space-y-4 text-sm">
+        <h2 class="text-lg font-bold text-slate-900">Store Contact & Location</h2>
+        <div>
+            <p class="text-xs font-semibold uppercase text-slate-400">Store Name</p>
+            <p class="font-semibold">{{ store.brand }}</p>
+        </div>
+        <div>
+            <p class="text-xs font-semibold uppercase text-slate-400">Address</p>
+            <p>{{ store.address }}</p>
+        </div>
+        <div>
+            <p class="text-xs font-semibold uppercase text-slate-400">Hours & Phone</p>
+            <p>{{ store.hours }}</p>
+            <p class="font-medium text-amber-700 mt-1">{{ store.phone }}</p>
+        </div>
+    </div>
+</div>
+{% endblock %}

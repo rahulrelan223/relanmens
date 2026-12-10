@@ -1,0 +1,201 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="pb-24 md:pb-8">
+    <div class="mb-3 sm:mb-4">
+        <a href="{{ url_for('index') }}" class="text-xs font-semibold text-slate-500 hover:text-slate-900">&larr; Back to Storefront</a>
+    </div>
+
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-6 md:p-8 grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-8">
+        <!-- Product Image with Click-to-Zoom Lightbox -->
+        <div>
+            <div onclick="openZoomModal()" class="h-72 sm:h-96 bg-slate-100 rounded-xl border border-slate-200 flex items-center justify-center overflow-hidden cursor-zoom-in relative group">
+                {% if product.image %}
+                    <img id="mainProdImg" src="{{ product.image | product_image_url }}" alt="{{ product.name }}"
+                         class="object-contain w-full h-full group-hover:scale-105 transition duration-300">
+                    <span class="absolute bottom-3 right-3 bg-slate-900/80 text-white text-[11px] sm:text-xs px-3 py-1 rounded-full">
+                        Tap to Zoom Image
+                    </span>
+                {% else %}
+                    <div class="text-center p-6">
+                        <span class="text-xs font-bold uppercase text-amber-600">{{ product.category }}</span>
+                        <p class="text-xl font-bold text-slate-600 mt-1">{{ product.name }}</p>
+                        <p class="text-xs text-slate-400 mt-1">SKU: {{ product.sku }}</p>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Product Info, Size Selection, Add to Cart & Wishlist -->
+        <div class="flex flex-col justify-between">
+            <div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-xs font-bold uppercase text-amber-600">{{ product.category }}</span>
+                    <span class="text-xs text-slate-400">&bull; SKU: {{ product.sku }}</span>
+                    {% if product.badge %}
+                        <span class="bg-slate-900 text-amber-400 text-xs font-bold px-2.5 py-0.5 rounded">{{ product.badge }}</span>
+                    {% endif %}
+                </div>
+
+                <h1 class="text-xl sm:text-2xl md:text-3xl font-extrabold text-slate-900 mt-2">{{ product.name }}</h1>
+
+                <!-- Star Rating Summary -->
+                <div class="flex items-center gap-2 mt-2 text-xs sm:text-sm">
+                    <span class="text-amber-500 font-bold text-sm sm:text-base">
+                        {% for i in range(1, 6) %}
+                            {% if i <= avg_rating|round(0, 'floor') %}&#9733;{% else %}&#9734;{% endif %}
+                        {% endfor %}
+                    </span>
+                    <span class="font-bold text-slate-800">{{ avg_rating if reviews else 'No ratings yet' }}</span>
+                    <span class="text-slate-400">({{ reviews|length }} customer reviews)</span>
+                </div>
+
+                <p class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-4">₹{{ "%.2f"|format(product.price) }}</p>
+                <p class="text-xs text-emerald-700 font-semibold mt-1">
+                    Inclusive of all taxes &bull; Free delivery in Dhule (424001–424005) &amp; orders above ₹1,000
+                </p>
+
+                <p class="text-xs sm:text-sm text-slate-600 mt-4 leading-relaxed">{{ product.description }}</p>
+
+                {% if product.fabric_care %}
+                <div class="mt-4 p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700">
+                    <strong>Fabric &amp; Care:</strong> {{ product.fabric_care }}
+                </div>
+                {% endif %}
+
+                <div class="mt-4">
+                    {% if product.stock == 0 %}
+                        <span class="inline-block bg-red-100 text-red-700 text-xs font-bold px-3 py-1 rounded">Currently Out of Stock</span>
+                    {% elif product.stock <= 5 %}
+                        <span class="inline-block bg-red-100 text-red-700 text-xs font-bold px-3 py-1 rounded">Hurry — Only {{ product.stock }} left in stock!</span>
+                    {% else %}
+                        <span class="inline-block bg-emerald-100 text-emerald-800 text-xs font-bold px-3 py-1 rounded">In Stock ({{ product.stock }} available)</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="mt-6 pt-6 border-t border-slate-200">
+                <form id="add-to-cart-form" action="{{ url_for('add_to_cart', product_id=product.id) }}" method="POST" class="space-y-4">
+                    <div class="flex gap-3 sm:gap-4">
+                        <div class="flex-1">
+                            <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Select Size</label>
+                            <select name="size" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm bg-slate-50 font-semibold focus:outline-none">
+                                {% for sz in product.sizes.split(',') %}
+                                    <option value="{{ sz.strip() }}">{{ sz.strip() }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="w-24 sm:w-28">
+                            <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Quantity</label>
+                            <input type="number" name="qty" value="1" min="1" max="{{ product.stock }}"
+                                   class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm text-center font-semibold focus:outline-none" {% if product.stock == 0 %}disabled{% endif %}>
+                        </div>
+                    </div>
+
+                    <div class="hidden md:flex gap-3">
+                        <button type="submit" {% if product.stock == 0 %}disabled{% endif %}
+                                class="flex-1 py-3 rounded-xl font-bold text-sm transition
+                                {% if product.stock == 0 %}bg-slate-300 text-slate-500 cursor-not-allowed{% else %}bg-slate-900 hover:bg-amber-500 hover:text-slate-950 text-white{% endif %}">
+                            {% if product.stock == 0 %}Sold Out{% else %}Add to Shopping Cart{% endif %}
+                        </button>
+                    </div>
+                </form>
+
+                {% if session.get('user_id') %}
+                <form action="{{ url_for('toggle_wishlist', product_id=product.id) }}" method="POST" class="mt-3">
+                    <button type="submit" class="w-full py-2.5 rounded-xl border border-slate-300 hover:border-rose-400 text-xs sm:text-sm font-semibold text-slate-700 hover:text-rose-600 transition">
+                        {% if in_wishlist %}&#9829; Saved in Your Wishlist (Tap to Remove){% else %}&#9825; Save to Wishlist{% endif %}
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Customer Star Ratings & Reviews Section -->
+    <div class="mt-6 sm:mt-8 grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
+        <!-- Write a Review -->
+        <div class="bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200 h-fit">
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 mb-1">Rate &amp; Review This Product</h2>
+            <p class="text-xs text-slate-500 mb-4">Share feedback on fabric quality, fit, and sizing.</p>
+
+            {% if session.get('user_id') %}
+            <form action="{{ url_for('add_review', product_id=product.id) }}" method="POST" class="space-y-3 text-sm">
+                <div>
+                    <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Star Rating</label>
+                    <select name="rating" class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-amber-50 font-bold text-amber-800">
+                        <option value="5">&#9733;&#9733;&#9733;&#9733;&#9733; — 5 Stars (Excellent Fit &amp; Quality)</option>
+                        <option value="4">&#9733;&#9733;&#9733;&#9733;&#9734; — 4 Stars (Very Good)</option>
+                        <option value="3">&#9733;&#9733;&#9733;&#9734;&#9734; — 3 Stars (Average)</option>
+                        <option value="2">&#9733;&#9733;&#9734;&#9734;&#9734; — 2 Stars (Below Expectations)</option>
+                        <option value="1">&#9733;&#9734;&#9734;&#9734;&#9734; — 1 Star (Poor)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Your Review</label>
+                    <textarea name="comment" rows="3" required placeholder="How was the fit, stitching, and delivery?" class="w-full border border-slate-300 rounded-lg px-3 py-2"></textarea>
+                </div>
+                <button type="submit" class="w-full bg-slate-900 hover:bg-amber-500 hover:text-slate-950 text-white font-bold py-2.5 rounded-lg transition">
+                    Submit Review
+                </button>
+            </form>
+            {% else %}
+            <div class="p-4 rounded-lg bg-slate-50 border text-xs text-slate-600">
+                Please <a href="{{ url_for('auth') }}" class="text-amber-700 font-bold underline">log in</a> to submit a star rating and review.
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- All Customer Reviews -->
+        <div class="lg:col-span-2 bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-200">
+            <h2 class="text-base sm:text-lg font-bold text-slate-900 mb-4">Customer Reviews ({{ reviews|length }})</h2>
+            <div class="space-y-3.5 sm:space-y-4">
+                {% for r in reviews %}
+                <div class="p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200">
+                    <div class="flex justify-between items-center gap-2">
+                        <div>
+                            <span class="font-bold text-xs sm:text-sm text-slate-900">{{ r.user_name }}</span>
+                            <span class="text-amber-500 font-bold text-xs sm:text-sm ml-1.5">
+                                {% for i in range(1, 6) %}
+                                    {% if i <= r.rating %}&#9733;{% else %}&#9734;{% endif %}
+                                {% endfor %}
+                            </span>
+                        </div>
+                        <span class="text-[11px] sm:text-xs text-slate-400 shrink-0">{{ r.created_at }}</span>
+                    </div>
+                    <p class="text-xs sm:text-sm text-slate-700 mt-2">{{ r.comment }}</p>
+                </div>
+                {% else %}
+                <p class="text-xs sm:text-sm text-slate-500">No reviews yet for this item. Be the first to rate it!</p>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Sticky Mobile Bottom Add-to-Cart Bar -->
+<div class="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-slate-200 p-3 z-40 md:hidden shadow-lg">
+    <button type="submit" form="add-to-cart-form" {% if product.stock == 0 %}disabled{% endif %}
+            class="w-full py-3 rounded-xl font-bold text-sm transition flex items-center justify-between px-4
+            {% if product.stock == 0 %}bg-slate-300 text-slate-500 cursor-not-allowed{% else %}bg-slate-900 active:bg-amber-500 active:text-slate-950 text-white{% endif %}">
+        <span>{% if product.stock == 0 %}Sold Out{% else %}Add to Cart{% endif %}</span>
+        <span>₹{{ "%.0f"|format(product.price) if product.price % 1 == 0 else "%.2f"|format(product.price) }}</span>
+    </button>
+</div>
+
+<!-- Lightbox Image Modal -->
+{% if product.image %}
+<div id="zoomModal" onclick="closeZoomModal()" class="fixed inset-0 bg-black/85 z-50 hidden items-center justify-center p-4 cursor-zoom-out">
+    <img src="{{ product.image | product_image_url }}" alt="{{ product.name }}" class="max-h-[90vh] max-w-[90vw] rounded-xl shadow-2xl">
+</div>
+<script>
+function openZoomModal() {
+    const m = document.getElementById('zoomModal');
+    if (m) { m.classList.remove('hidden'); m.classList.add('flex'); }
+}
+function closeZoomModal() {
+    const m = document.getElementById('zoomModal');
+    if (m) { m.classList.add('hidden'); m.classList.remove('flex'); }
+}
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,207 @@
+{% extends 'base.html' %}
+{% block content %}
+<h1 class="text-2xl font-bold mb-6">Your Shopping Cart</h1>
+
+{% if cart %}
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+    <!-- Cart Items + Coupon Box -->
+    <div class="lg:col-span-2 space-y-6">
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+            <table class="w-full text-left text-sm">
+                <thead>
+                    <tr class="border-b text-slate-500">
+                        <th class="pb-3">Product</th>
+                        <th class="pb-3">Size</th>
+                        <th class="pb-3">Qty</th>
+                        <th class="pb-3">Total</th>
+                        <th class="pb-3"></th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y">
+                    {% for key, item in cart.items() %}
+                    <tr>
+                        <td class="py-3 font-medium">{{ item.name }} <span class="text-xs text-slate-400 block">{{ item.sku }}</span></td>
+                        <td class="py-3">{{ item.size }}</td>
+                        <td class="py-3">{{ item.qty }}</td>
+                        <td class="py-3 font-semibold">₹{{ "%.2f"|format(item.price * item.qty) }}</td>
+                        <td class="py-3 text-right">
+                            <a href="{{ url_for('remove_from_cart', cart_key=key) }}" class="text-red-600 text-xs hover:underline">Remove</a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Promo Code Box -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+            <h2 class="text-sm font-bold uppercase text-slate-700 mb-2">Apply Promo / Discount Coupon</h2>
+            <form action="{{ url_for('apply_coupon') }}" method="POST" class="flex gap-2 max-w-md">
+                <input type="text" name="coupon_code" value="{{ applied_code }}" placeholder="Enter code (e.g. FESTIVE10)"
+                       class="flex-1 border rounded-lg px-3 py-2 text-sm uppercase">
+                <button type="submit" class="bg-slate-900 hover:bg-amber-500 hover:text-slate-950 text-white px-4 py-2 rounded-lg text-sm font-bold">
+                    Apply
+                </button>
+            </form>
+            {% if coupons %}
+            <div class="flex flex-wrap gap-2 mt-3 text-xs">
+                {% for c in coupons %}
+                    <span class="bg-amber-50 border border-amber-200 text-amber-900 px-2.5 py-1 rounded">
+                        <strong>{{ c.code }}</strong>: {{ c.discount_value|int }}{{ '%' if c.discount_type == 'percent' else '₹' }} off (Min ₹{{ c.min_order|int }})
+                    </span>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Checkout Box -->
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 h-fit">
+        <h2 class="text-lg font-bold mb-3">Maharashtra Delivery & Payment</h2>
+        <div class="space-y-1.5 text-sm mb-4 pb-3 border-b">
+            <div class="flex justify-between">
+                <span>Subtotal</span>
+                <span class="font-bold">₹{{ "%.2f"|format(subtotal) }}</span>
+            </div>
+            {% if discount_amount > 0 %}
+            <div class="flex justify-between text-emerald-700 font-semibold">
+                <span>Discount ({{ applied_code }})</span>
+                <span>- ₹{{ "%.2f"|format(discount_amount) }}</span>
+            </div>
+            {% endif %}
+            <div class="flex justify-between text-base font-extrabold pt-1">
+                <span>Payable (excl. shipping)</span>
+                <span>₹{{ "%.2f"|format(subtotal - discount_amount) }}</span>
+            </div>
+        </div>
+
+        <form action="{{ url_for('checkout') }}" method="POST" class="space-y-3 text-sm">
+            <div>
+                <label class="block text-xs font-semibold uppercase text-slate-600">Contact Phone</label>
+                <input type="text" name="phone" value="{{ saved_user.phone if saved_user else '' }}" required class="w-full border rounded px-3 py-1.5 mt-1">
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-600">PIN Code (Auto-fills City & State)</label>
+                    <input type="text" id="checkoutPin" name="pincode" maxlength="6"
+                           oninput="handlePinInput(this.value)"
+                           value="{{ saved_user.saved_pincode if saved_user else '' }}"
+                           required placeholder="e.g. 424001 or 411038" class="w-full border rounded px-3 py-1.5 mt-1 font-semibold">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-600">State</label>
+                    <input type="text" id="checkoutState" name="state" required
+                           value="{{ saved_user.saved_state if saved_user and saved_user.saved_state else 'Maharashtra' }}"
+                           class="w-full border rounded px-3 py-1.5 mt-1 bg-slate-50">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-600">City</label>
+                    <input type="text" id="checkoutCity" name="city"
+                           value="{{ saved_user.saved_city if saved_user else '' }}"
+                           required placeholder="Captured from PIN" class="w-full border rounded px-3 py-1.5 mt-1 bg-slate-50">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold uppercase text-slate-600">Locality / Area</label>
+                    <input type="text" id="checkoutArea" name="area" list="checkoutAreaList"
+                           value="{{ saved_user.saved_area if saved_user else '' }}"
+                           required placeholder="e.g. 5 Kandil / Kothrud" class="w-full border rounded px-3 py-1.5 mt-1">
+                    <datalist id="checkoutAreaList"></datalist>
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-semibold uppercase text-slate-600">House / Building / Street</label>
+                <textarea name="street_address" rows="2" required class="w-full border rounded px-3 py-1.5 mt-1">{{ saved_user.saved_street if saved_user else '' }}</textarea>
+            </div>
+
+            <div class="space-y-1">
+                <button type="button" onclick="checkCheckoutAddress()" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-3 py-1.5 rounded text-xs font-bold">
+                    Verify PIN & Locality Match
+                </button>
+                <p id="checkoutVerifyBadge" class="text-xs font-semibold"></p>
+            </div>
+
+            <!-- Payment Method -->
+            <div class="pt-2 border-t">
+                <label class="block text-xs font-semibold uppercase text-slate-600 mb-1">Payment Mode</label>
+                <select name="payment_method" id="payMethod" onchange="toggleUpiBox()" class="w-full border rounded px-3 py-1.5 bg-slate-50 font-semibold">
+                    <option value="Cash on Delivery">Cash on Delivery (COD)</option>
+                    <option value="Prepaid UPI">Prepaid UPI ({{ store.upi_id }})</option>
+                </select>
+                <div id="upiBox" class="hidden mt-2 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs space-y-2">
+                    <p class="font-semibold text-amber-950">Pay to UPI ID: <span class="font-mono bg-white px-2 py-0.5 rounded border">{{ store.upi_id }}</span></p>
+                    <input type="text" name="payment_ref" placeholder="Enter 12-digit UPI Ref / UTR Number" class="w-full border rounded px-2.5 py-1.5 bg-white">
+                </div>
+            </div>
+
+            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded font-semibold text-sm mt-2">
+                Confirm & Place Order
+            </button>
+        </form>
+    </div>
+</div>
+
+<script>
+function toggleUpiBox() {
+    const val = document.getElementById('payMethod').value;
+    document.getElementById('upiBox').classList.toggle('hidden', val !== 'Prepaid UPI');
+}
+
+async function handlePinInput(rawPin) {
+    const pin = rawPin.trim();
+    const badge = document.getElementById('checkoutVerifyBadge');
+    if (pin.length !== 6) return;
+
+    const res = await fetch(`/pincode-info/${encodeURIComponent(pin)}`);
+    const data = await res.json();
+    const stateEl = document.getElementById('checkoutState');
+    const cityEl = document.getElementById('checkoutCity');
+    const listEl = document.getElementById('checkoutAreaList');
+
+    if (data.found) {
+        stateEl.value = data.state;
+        if (data.exact_match) {
+            cityEl.value = data.city;
+        } else if (!cityEl.value.trim()) {
+            cityEl.value = '';
+            cityEl.placeholder = data.city;
+        }
+        listEl.innerHTML = (data.areas || []).map(a => `<option value="${a}">`).join('');
+        badge.textContent = data.exact_match
+            ? `Auto-captured: ${data.city}, ${data.state}. Enter or select your locality.`
+            : `Auto-captured State: ${data.state} (${data.city}). Enter City & Locality.`;
+        badge.className = 'text-xs font-semibold text-emerald-700';
+    } else {
+        badge.textContent = 'Enter a valid 6-digit Maharashtra PIN code (400001–449999).';
+        badge.className = 'text-xs font-semibold text-red-600';
+    }
+}
+
+async function checkCheckoutAddress() {
+    const badge = document.getElementById('checkoutVerifyBadge');
+    const res = await fetch('/verify-address', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            pincode: document.getElementById('checkoutPin').value,
+            state: document.getElementById('checkoutState').value,
+            city: document.getElementById('checkoutCity').value,
+            area: document.getElementById('checkoutArea').value
+        })
+    });
+    const data = await res.json();
+    badge.textContent = data.message;
+    badge.className = data.valid ? 'text-xs font-semibold text-emerald-700' : 'text-xs font-semibold text-red-600';
+}
+</script>
+{% else %}
+<div class="bg-white p-8 rounded-xl border text-center">
+    <p class="text-slate-500 mb-4">Your cart is currently empty.</p>
+    <a href="{{ url_for('index') }}" class="bg-slate-900 text-white px-5 py-2 rounded text-sm font-medium">Browse Store</a>
+</div>
+{% endif %}
+{% endblock %}

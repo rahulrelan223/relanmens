@@ -1,0 +1,534 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="flex flex-wrap justify-between items-center mb-6 gap-4">
+    <div>
+        <h1 class="text-xl sm:text-2xl font-bold text-slate-900">{{ store.brand }} — Admin Dashboard</h1>
+        <p class="text-xs text-slate-500 mt-0.5">
+            Logged in as: <strong>{{ session.get('user_name') }}</strong>
+            ({{ 'Primary Owner / Super Admin' if session.get('role') == 'super_admin' else 'Staff Admin' }})
+        </p>
+    </div>
+    <div class="grid grid-cols-2 sm:flex gap-3 w-full sm:w-auto">
+        <div class="bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm">
+            <span class="text-[11px] text-slate-500 block">Total Revenue</span>
+            <span class="text-base sm:text-lg font-bold text-emerald-700">₹{{ "%.2f"|format(total_revenue) }}</span>
+        </div>
+        <div class="bg-white px-4 py-2.5 rounded-xl border border-slate-200 shadow-sm">
+            <span class="text-[11px] text-slate-500 block">Low Stock Alerts</span>
+            <span class="text-base sm:text-lg font-bold text-red-600">{{ low_stock_count }} Items</span>
+        </div>
+    </div>
+</div>
+
+<!-- HOMEPAGE PROMOTIONAL ADVERTISEMENT BANNER MANAGER -->
+<div class="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 mb-8 shadow-sm">
+    <h2 class="text-base sm:text-lg font-bold text-slate-900 mb-1">Homepage Advertisement & Deal Banners</h2>
+    <p class="text-xs text-slate-500 mb-4">Publish promotional banners, festive offers, or collection highlights on the storefront homepage.</p>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <form action="{{ url_for('add_banner') }}" method="POST" class="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm">
+            <h3 class="font-bold text-slate-800">Create New Banner</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input type="text" name="tag" placeholder="Tag (e.g. FESTIVE DEAL)" required class="border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm">
+                <select name="theme" class="border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm">
+                    <option value="amber">Gold & Dark Theme</option>
+                    <option value="emerald">Emerald Green Theme</option>
+                    <option value="indigo">Royal Indigo Theme</option>
+                </select>
+            </div>
+            <input type="text" name="title" placeholder="Main Deal Headline" required class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm">
+            <input type="text" name="subtitle" placeholder="Supporting offer details" required class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input type="text" name="cta_text" value="Shop Now" placeholder="Button Label" class="border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm">
+                <input type="text" name="cta_category" placeholder="Filter Category (optional)" class="border border-slate-300 rounded-lg px-3 py-2 bg-white text-sm">
+            </div>
+            <button type="submit" class="w-full bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-slate-950 font-bold py-2.5 rounded-lg transition">
+                Publish Banner
+            </button>
+        </form>
+
+        <div class="lg:col-span-2 space-y-2.5 text-xs">
+            {% for b in banners %}
+            <div class="p-3.5 rounded-xl border border-slate-200 flex flex-wrap justify-between items-center gap-3 {% if b.is_active %}bg-white{% else %}bg-slate-100 opacity-70{% endif %}">
+                <div class="min-w-0 flex-1">
+                    <span class="font-bold uppercase text-amber-700">{{ b.tag }}</span>
+                    <p class="font-bold text-sm text-slate-900">{{ b.title }}</p>
+                    <p class="text-slate-500">{{ b.subtitle }}</p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <form action="{{ url_for('toggle_banner', banner_id=b.id) }}" method="POST">
+                        <button type="submit" class="px-3 py-1.5 rounded-lg font-semibold {% if b.is_active %}bg-emerald-100 text-emerald-800{% else %}bg-slate-200 text-slate-700{% endif %}">
+                            {{ 'Active' if b.is_active else 'Hidden' }}
+                        </button>
+                    </form>
+                    <form action="{{ url_for('delete_banner', banner_id=b.id) }}" method="POST" onsubmit="return confirm('Delete this banner?');">
+                        <button type="submit" class="px-2.5 py-1.5 rounded-lg text-red-600 hover:bg-red-50 font-semibold">Delete</button>
+                    </form>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+
+<!-- SUPER ADMIN EXCLUSIVE: DEDICATED ADMIN CREDENTIAL MANAGER -->
+{% if session.get('role') == 'super_admin' %}
+<div class="bg-amber-50 border border-amber-300 rounded-xl p-4 sm:p-6 mb-8">
+    <h2 class="text-base sm:text-lg font-bold text-slate-900">Admin Access Control (Main Owner Only)</h2>
+    <p class="text-xs text-slate-600 mb-4">Create dedicated login credentials for staff or revoke access anytime.</p>
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <form action="{{ url_for('create_staff_admin') }}" method="POST" class="space-y-3 bg-white p-4 rounded-xl border border-amber-200">
+            <h3 class="text-sm font-bold">Add Dedicated Admin User</h3>
+            <input type="text" name="staff_name" placeholder="Staff Full Name" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            <input type="text" name="staff_phone" placeholder="Dedicated Login ID / Phone" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            <input type="password" name="staff_password" placeholder="Assign Password" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm">
+            <button type="submit" class="w-full bg-slate-900 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-slate-800">
+                Create Admin Credentials
+            </button>
+        </form>
+
+        <div class="lg:col-span-2 bg-white p-4 rounded-xl border border-amber-200 overflow-x-auto">
+            <h3 class="text-sm font-bold mb-3">Authorized Admin Accounts</h3>
+            <table class="w-full text-left text-xs min-w-[440px]">
+                <thead>
+                    <tr class="border-b text-slate-500">
+                        <th class="pb-2">Name</th>
+                        <th class="pb-2">Login ID</th>
+                        <th class="pb-2">Role</th>
+                        <th class="pb-2">Created</th>
+                        <th class="pb-2 text-right">Action</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y">
+                    {% for admin in admin_users %}
+                    <tr>
+                        <td class="py-2.5 font-semibold">{{ admin.name }}</td>
+                        <td class="py-2.5">{{ admin.phone }}</td>
+                        <td class="py-2.5">
+                            <span class="px-2 py-0.5 rounded bg-slate-100 font-medium">
+                                {{ 'Primary Owner' if admin.role == 'super_admin' else 'Staff Admin' }}
+                            </span>
+                        </td>
+                        <td class="py-2.5 text-slate-400">{{ admin.created_at }}</td>
+                        <td class="py-2.5 text-right">
+                            {% if admin.role == 'staff_admin' %}
+                            <form action="{{ url_for('revoke_staff_admin', user_id=admin.id) }}" method="POST" class="inline" onsubmit="return confirm('Revoke admin access for {{ admin.name|e }}?');">
+                                <button type="submit" class="text-red-600 hover:underline font-semibold">Revoke</button>
+                            </form>
+                            {% else %}
+                            <span class="text-slate-400">Protected</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
+    <!-- Add Product Form -->
+    <div class="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-slate-200 h-fit">
+        <h2 class="text-base sm:text-lg font-bold mb-4 text-slate-900">Add New Product</h2>
+        <form action="{{ url_for('add_product') }}" method="POST" enctype="multipart/form-data" class="space-y-3.5 text-sm">
+            <div>
+                <label class="text-xs font-semibold text-slate-600">Product Code / SKU</label>
+                <input type="text" name="sku" placeholder="e.g., MW-205" required class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none">
+            </div>
+            <div>
+                <label class="text-xs font-semibold text-slate-600">Product Name</label>
+                <input type="text" name="name" placeholder="e.g., Linen Casual Shirt" required class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none">
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                    <label class="text-xs font-semibold text-slate-600">Category</label>
+                    <input type="text" name="category" placeholder="Shirts / Ethnic" required class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none">
+                </div>
+                <div>
+                    <label class="text-xs font-semibold text-slate-600">Price (₹)</label>
+                    <input type="number" step="0.01" name="price" required class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none">
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+                <div>
+                    <label class="text-xs font-semibold text-slate-600">Sizes (comma-separated)</label>
+                    <input type="text" name="sizes" placeholder="M,L,XL,3XL,4XL" required class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none">
+                </div>
+                <div>
+                    <label class="text-xs font-semibold text-slate-600">Total Stock Qty</label>
+                    <input type="number" name="stock" required class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none">
+                </div>
+            </div>
+            <div>
+                <label class="text-xs font-semibold text-slate-600">Showcase Badge (Optional)</label>
+                <input type="text" name="badge" placeholder="e.g., Bestseller / Festive Deal" class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none">
+            </div>
+            <div>
+                <label class="text-xs font-semibold text-slate-600">Fabric & Care Details</label>
+                <input type="text" name="fabric_care" placeholder="e.g., 100% Pure Linen • Gentle Wash" class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none">
+            </div>
+
+            <!-- DUAL PRODUCT PHOTO UPLOADER (FILE OR URL) -->
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                <div class="flex items-center justify-between gap-2 mb-2.5">
+                    <label class="text-xs font-semibold text-slate-700">Product Photo</label>
+                    <div class="inline-flex rounded-lg bg-slate-200/80 p-0.5 text-[11px] font-semibold">
+                        <button type="button" id="tab-file" onclick="switchImageMode('file')"
+                            class="px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm transition">
+                            Upload File
+                        </button>
+                        <button type="button" id="tab-url" onclick="switchImageMode('url')"
+                            class="px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 transition">
+                            Image URL
+                        </button>
+                    </div>
+                </div>
+
+                <!-- File Upload Mode -->
+                <div id="mode-file">
+                    <input type="file" name="image" id="input-image-file" accept="image/*" onchange="previewFile(this)"
+                        class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-900 file:text-white hover:file:bg-slate-800 cursor-pointer">
+                    <p class="text-[11px] text-slate-500 mt-1.5">Choose a photo from your phone gallery or PC.</p>
+                </div>
+
+                <!-- Image URL Mode -->
+                <div id="mode-url" class="hidden">
+                    <input type="url" name="image_url" id="input-image-url" placeholder="https://example.com/product.jpg" oninput="previewUrl(this.value)"
+                        class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-slate-900 focus:outline-none">
+                    <p class="text-[11px] text-slate-500 mt-1.5">Paste a direct HTTPS image link.</p>
+                </div>
+
+                <!-- Live Preview Box -->
+                <div id="img-preview-box" class="hidden mt-2.5 flex items-center gap-2.5 bg-white p-2 rounded-lg border border-slate-200">
+                    <img id="img-preview" src="" alt="Preview" class="w-12 h-12 rounded-md object-cover border border-slate-100 shrink-0">
+                    <span class="text-[11px] text-slate-600 flex-1 truncate" id="img-preview-label">Ready</span>
+                    <button type="button" onclick="clearImageSelection()" class="text-[11px] text-rose-600 font-semibold px-2 py-1 hover:bg-rose-50 rounded">
+                        Clear
+                    </button>
+                </div>
+            </div>
+
+            <div>
+                <label class="text-xs font-semibold text-slate-600">Description</label>
+                <textarea name="description" rows="2" class="w-full border border-slate-300 rounded-lg px-3 py-2 mt-1 focus:border-slate-900 focus:outline-none"></textarea>
+            </div>
+            <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white py-2.5 rounded-lg font-semibold transition">
+                Publish Product
+            </button>
+        </form>
+    </div>
+
+    <!-- Orders, Inventory & Support Tickets -->
+    <div class="lg:col-span-2 space-y-6 sm:space-y-8">
+        <!-- Customer Orders -->
+        <div class="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-slate-200">
+            <h2 class="text-base sm:text-lg font-bold mb-4 text-slate-900">Customer Orders ({{ orders|length }})</h2>
+
+            <!-- Mobile Card View -->
+            <div class="space-y-3 md:hidden text-xs">
+                {% for o in orders %}
+                <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <span class="font-bold text-sm text-slate-900">Order #{{ o.id }}</span>
+                            <span class="block text-[11px] text-slate-400">{{ o.order_date }}</span>
+                        </div>
+                        <span class="font-bold text-sm text-emerald-700">₹{{ "%.2f"|format(o.total_amount) }}</span>
+                    </div>
+                    <div>
+                        <p class="font-semibold text-slate-800">{{ o.customer_name }} ({{ o.phone }})</p>
+                        <p class="text-slate-500 text-[11px]">{{ o.street_address }}, {{ o.area }}, {{ o.city }} - <strong>{{ o.pincode }}</strong></p>
+                    </div>
+                    <p class="bg-white p-2 rounded-lg border border-slate-200 text-slate-700">{{ o.items_summary }}</p>
+                    <form action="{{ url_for('update_order_status', order_id=o.id) }}" method="POST" class="flex gap-2 pt-1">
+                        <select name="status" class="flex-1 border border-slate-300 rounded-lg px-2.5 py-2 bg-white font-medium">
+                            {% for st in ['Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'] %}
+                                <option value="{{ st }}" {% if o.status == st %}selected{% endif %}>{{ st }}</option>
+                            {% endfor %}
+                        </select>
+                        <button type="submit" class="bg-slate-900 text-white px-4 py-2 rounded-lg font-semibold">Save</button>
+                    </form>
+                </div>
+                {% else %}
+                <p class="text-slate-400 text-xs">No customer orders yet.</p>
+                {% endfor %}
+            </div>
+
+            <!-- Desktop Table View -->
+            <div class="hidden md:block overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                    <thead>
+                        <tr class="border-b text-slate-500">
+                            <th class="pb-2">Order ID</th>
+                            <th class="pb-2">Customer & Verified Address</th>
+                            <th class="pb-2">Items</th>
+                            <th class="pb-2">Total</th>
+                            <th class="pb-2">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y">
+                        {% for o in orders %}
+                        <tr>
+                            <td class="py-3 font-bold">#{{ o.id }}<span class="block text-slate-400 font-normal">{{ o.order_date }}</span></td>
+                            <td class="py-3">
+                                <strong>{{ o.customer_name }}</strong> ({{ o.phone }})
+                                <span class="block text-slate-500">{{ o.street_address }}, {{ o.area }}, {{ o.city }}, {{ o.state }} - <strong>{{ o.pincode }}</strong></span>
+                            </td>
+                            <td class="py-3 max-w-xs">{{ o.items_summary }}</td>
+                            <td class="py-3 font-bold">₹{{ "%.2f"|format(o.total_amount) }}</td>
+                            <td class="py-3">
+                                <form action="{{ url_for('update_order_status', order_id=o.id) }}" method="POST" class="flex gap-1">
+                                    <select name="status" class="border rounded-lg px-2 py-1.5 bg-slate-50">
+                                        {% for st in ['Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'] %}
+                                            <option value="{{ st }}" {% if o.status == st %}selected{% endif %}>{{ st }}</option>
+                                        {% endfor %}
+                                    </select>
+                                    <button type="submit" class="bg-slate-800 text-white px-2.5 py-1.5 rounded-lg font-medium">Save</button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- CURRENT INVENTORY WITH MOBILE-FIRST CARDS & THREE-DOT (⋮) ACTION MENU -->
+        <div class="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-slate-200">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-base sm:text-lg font-bold text-slate-900">Current Inventory ({{ products|length }})</h2>
+                <span class="text-[11px] text-slate-500">Tap <strong>⋮</strong> for photo & product options</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {% for p in products %}
+                <div class="relative bg-slate-50/70 border border-slate-200 rounded-xl p-3 flex items-start gap-3 hover:border-slate-300 transition">
+                    <!-- Product Thumbnail -->
+                    <div class="w-16 h-20 rounded-lg bg-white overflow-hidden shrink-0 border border-slate-200 flex items-center justify-center">
+                        {% if p.image %}
+                        <img src="{{ p.image | product_image_url }}" alt="{{ p.name }}" class="w-full h-full object-cover">
+                        {% else %}
+                        <span class="text-[10px] text-slate-400 text-center px-1 leading-tight">No Photo</span>
+                        {% endif %}
+                    </div>
+
+                    <!-- Details + Quick Inline Price/Stock Edit -->
+                    <div class="flex-1 min-w-0 pr-8">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="text-[11px] font-mono font-bold text-slate-500">{{ p.sku }}</span>
+                            <span class="text-[10px] px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-700 truncate max-w-[120px]">
+                                {{ p.category }}
+                            </span>
+                            {% if p.stock <= 5 %}
+                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-bold">Low Stock</span>
+                            {% endif %}
+                        </div>
+
+                        <h3 class="font-bold text-sm text-slate-900 truncate mt-0.5">{{ p.name }}</h3>
+                        <p class="text-[11px] text-slate-500 truncate">Sizes: {{ p.sizes }}</p>
+
+                        <!-- Quick Inline Price & Stock Updater -->
+                        <form action="{{ url_for('update_product_inline', product_id=p.id) }}" method="POST" class="mt-2.5 flex items-center gap-1.5">
+                            <div class="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white">
+                                <span class="px-1.5 text-[11px] text-slate-500 bg-slate-100 py-1">₹</span>
+                                <input type="number" step="0.01" name="price" value="{{ p.price }}" aria-label="Price"
+                                    class="w-16 px-1.5 py-1 text-xs font-semibold text-slate-900 focus:outline-none">
+                            </div>
+                            <div class="flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white">
+                                <span class="px-1.5 text-[11px] text-slate-500 bg-slate-100 py-1">Qty</span>
+                                <input type="number" name="stock" value="{{ p.stock }}" aria-label="Stock"
+                                    class="w-12 px-1.5 py-1 text-xs font-semibold text-slate-900 focus:outline-none">
+                            </div>
+                            <button type="submit" class="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition">
+                                Save
+                            </button>
+                        </form>
+                    </div>
+
+                    <!-- THREE-DOT (⋮) MENU BUTTON -->
+                    <div class="absolute top-2.5 right-2.5" data-menu-container>
+                        <button type="button" onclick="toggleDotMenu('menu-{{ p.id }}')" aria-label="Product actions"
+                            class="w-9 h-9 flex items-center justify-center rounded-full text-slate-600 hover:bg-slate-200/70 active:bg-slate-300 transition">
+                            <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                                <path d="M10 6a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 5.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm0 5.5a1.5 1.5 0 110-3 1.5 1.5 0 010 3z"/>
+                            </svg>
+                        </button>
+
+                        <!-- Dropdown Popover Menu -->
+                        <div id="menu-{{ p.id }}" class="hidden absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-xs">
+                            <a href="{{ url_for('product_detail', product_id=p.id) }}"
+                                class="flex items-center gap-2.5 px-3.5 py-2.5 text-slate-700 hover:bg-slate-50 font-medium">
+                                <span>View Storefront Page</span>
+                            </a>
+                            <button type="button" onclick="openImageModal('{{ p.id }}', '{{ p.name|e }}')"
+                                class="w-full text-left flex items-center gap-2.5 px-3.5 py-2.5 text-slate-700 hover:bg-slate-50 font-medium">
+                                <span>Change Photo / URL</span>
+                            </button>
+<button type="button"
+    data-url="{{ url_for('product_detail', product_id=p.id, _external=True) }}"
+    onclick="copyProductLink(this.dataset.url)"
+    class="w-full text-left flex items-center gap-2.5 px-3.5 py-2.5 text-slate-700 hover:bg-slate-50 font-medium">
+    <span>Copy Product Link</span>
+</button>
+                            <div class="my-1 border-t border-slate-100"></div>
+                            <form action="{{ url_for('delete_product', product_id=p.id) }}" method="POST"
+                                onsubmit="return confirm('Delete {{ p.name|e }} permanently?');">
+                                <button type="submit" class="w-full text-left flex items-center gap-2.5 px-3.5 py-2.5 text-rose-600 font-semibold hover:bg-rose-50">
+                                    <span>Delete Product</span>
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+                {% else %}
+                <p class="text-slate-400 text-xs col-span-2">No products in inventory yet.</p>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- Support Tickets -->
+        <div class="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-slate-200">
+            <h2 class="text-base sm:text-lg font-bold mb-4 text-slate-900">Customer Support Requests ({{ tickets|length }})</h2>
+            <div class="space-y-3 text-xs">
+                {% for t in tickets %}
+                <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div class="flex flex-wrap justify-between gap-1 font-semibold text-slate-800">
+                        <span>{{ t.name }} ({{ t.phone }}) • <span class="text-amber-700">{{ t.topic }}</span></span>
+                        <span class="text-slate-400">{{ t.created_at }}</span>
+                    </div>
+                    <p class="text-slate-600 mt-1.5">{{ t.message }}</p>
+                </div>
+                {% else %}
+                <p class="text-slate-400">No support requests yet.</p>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- MOBILE BOTTOM-SHEET / MODAL FOR UPDATING PRODUCT PHOTO OR URL VIA THREE-DOT MENU -->
+<div id="image-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 shadow-2xl border border-slate-200">
+        <div class="flex items-center justify-between mb-3">
+            <h3 class="font-bold text-base text-slate-900 truncate pr-2" id="modal-prod-title">Update Product Photo</h3>
+            <button type="button" onclick="closeImageModal()" class="w-8 h-8 flex items-center justify-center rounded-full text-slate-500 hover:bg-slate-100">✕</button>
+        </div>
+        <form id="modal-image-form" method="POST" enctype="multipart/form-data" class="space-y-3.5">
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Option 1: Upload New Image File</label>
+                <input type="file" name="image" accept="image/*"
+                    class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:font-semibold file:bg-slate-900 file:text-white">
+            </div>
+            <div class="text-center text-[11px] font-bold text-slate-400 uppercase tracking-wider">— OR —</div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-700 mb-1">Option 2: Paste Direct Image URL</label>
+                <input type="url" name="image_url" placeholder="https://example.com/shirt.jpg"
+                    class="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-sm focus:border-slate-900 focus:outline-none">
+            </div>
+            <div class="flex gap-2.5 pt-2">
+                <button type="button" onclick="closeImageModal()" class="flex-1 py-2.5 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    Cancel
+                </button>
+                <button type="submit" class="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800">
+                    Save Photo
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    // Toggle between File Upload and Image URL in Add Product form
+    function switchImageMode(mode) {
+        const isFile = mode === 'file';
+        document.getElementById('mode-file').classList.toggle('hidden', !isFile);
+        document.getElementById('mode-url').classList.toggle('hidden', isFile);
+
+        document.getElementById('tab-file').className = isFile
+            ? 'px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm transition'
+            : 'px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 transition';
+        document.getElementById('tab-url').className = !isFile
+            ? 'px-2.5 py-1 rounded-md bg-white text-slate-900 shadow-sm transition'
+            : 'px-2.5 py-1 rounded-md text-slate-600 hover:text-slate-900 transition';
+
+        clearImageSelection();
+    }
+
+    function previewFile(input) {
+        if (input.files && input.files[0]) {
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                showPreview(e.target.result, input.files[0].name);
+            };
+            reader.readAsDataURL(input.files[0]);
+        }
+    }
+
+    function previewUrl(url) {
+        const clean = (url || '').trim();
+        if (clean.startsWith('http://') || clean.startsWith('https://')) {
+            showPreview(clean, 'External Image URL');
+        } else {
+            document.getElementById('img-preview-box').classList.add('hidden');
+        }
+    }
+
+    function showPreview(src, label) {
+        document.getElementById('img-preview').src = src;
+        document.getElementById('img-preview-label').textContent = label;
+        document.getElementById('img-preview-box').classList.remove('hidden');
+    }
+
+    function clearImageSelection() {
+        document.getElementById('input-image-file').value = '';
+        document.getElementById('input-image-url').value = '';
+        document.getElementById('img-preview-box').classList.add('hidden');
+    }
+
+    // Three-dot (⋮) menu controls
+    function toggleDotMenu(id) {
+        document.querySelectorAll('[id^="menu-"]').forEach(function (el) {
+            if (el.id !== id) el.classList.add('hidden');
+        });
+        document.getElementById(id).classList.toggle('hidden');
+    }
+
+    document.addEventListener('click', function (e) {
+        if (!e.target.closest('[data-menu-container]')) {
+            document.querySelectorAll('[id^="menu-"]').forEach(function (el) {
+                el.classList.add('hidden');
+            });
+        }
+    });
+
+    // Update Photo / URL Modal controls
+    function openImageModal(productId, productName) {
+        document.querySelectorAll('[id^="menu-"]').forEach(function (el) {
+            el.classList.add('hidden');
+        });
+        document.getElementById('modal-prod-title').textContent = 'Photo: ' + productName;
+        document.getElementById('modal-image-form').action = '/admin/update-product-image/' + productId;
+        document.getElementById('image-modal').classList.remove('hidden');
+    }
+
+    function closeImageModal() {
+        document.getElementById('image-modal').classList.add('hidden');
+    }
+
+    function copyProductLink(url) {
+        document.querySelectorAll('[id^="menu-"]').forEach(function (el) {
+            el.classList.add('hidden');
+        });
+        if (navigator.clipboard) {
+            navigator.clipboard.writeText(url).then(function () {
+                alert('Product link copied to clipboard!');
+            });
+        } else {
+            prompt('Copy product link:', url);
+        }
+    }
+</script>
+{% endblock %}
