@@ -1,3 +1,5 @@
+import base64
+import io
 import os
 import secrets
 import sqlite3
@@ -7,10 +9,23 @@ from functools import wraps
 from urllib.parse import quote
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    session, flash, jsonify, send_from_directory
+    session, flash, jsonify, send_from_directory, Response
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
+
+try:
+    from PIL import Image as PILImage
+    HAS_PIL = True
+except ImportError:
+    HAS_PIL = False
+
+try:
+    import cloudinary
+    import cloudinary.uploader
+    HAS_CLOUDINARY = bool(os.environ.get('CLOUDINARY_URL', '').strip() and cloudinary)
+except ImportError:
+    HAS_CLOUDINARY = False
 
 try:
     import psycopg2
@@ -34,7 +49,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Lax',
     SESSION_COOKIE_SECURE=IS_PRODUCTION,
-    MAX_CONTENT_LENGTH=5 * 1024 * 1024,  # 5 MB upload cap
+    MAX_CONTENT_LENGTH=25 * 1024 * 1024,  # 25 MB upload cap for multi-photo uploads
 )
 
 ALLOWED_IMAGE_EXTENSIONS = {'png', 'jpg', 'jpeg', 'webp', 'gif'}
@@ -135,14 +150,52 @@ def is_allowed_image(filename):
     return ext in ALLOWED_IMAGE_EXTENSIONS
 
 
-def save_uploaded_image(file_storage, prefix):
+def compress_image_bytes(raw_bytes, max_dim=1400, quality=82):
+    """Resizes and converts large photos to WebP so they load fast and stay compact."""
+    if not HAS_PIL:
+        return raw_bytes, 'image/jpeg'
+    try:
+        img = PILImage.open(io.BytesIO(raw_bytes))
+        if img.mode in ('RGBA', 'P'):
+            img = img.convert('RGB')
+        img.thumbnail((max_dim, max_dim))
+        out = io.BytesIO()
+        img.save(out, format='WEBP', quality=quality, method=4)
+        return out.getvalue(), 'image/webp'
+    except Exception:
+        return raw_bytes, 'image/jpeg'
+
+
+def store_product_image(file_storage, sku_prefix):
+    """
+    Stores an uploaded image persistently:
+    1. Uploads to Cloudinary if CLOUDINARY_URL is configured (returns https:// URL).
+    2. Otherwise returns compressed bytes/mime to persist directly in PostgreSQL/SQLite.
+    """
     if not file_storage or not file_storage.filename:
         return None, None
     if not is_allowed_image(file_storage.filename):
         return None, 'Allowed image formats: PNG, JPG, JPEG, WEBP, GIF.'
-    safe_name = secure_filename(f"{prefix}_{secrets.token_hex(4)}_{file_storage.filename}")
-    file_storage.save(os.path.join(app.config['UPLOAD_FOLDER'], safe_name))
-    return safe_name, None
+
+    raw_bytes = file_storage.read()
+    if not raw_bytes:
+        return None, 'Uploaded file was empty.'
+
+    compressed_bytes, mime_type = compress_image_bytes(raw_bytes)
+
+    if HAS_CLOUDINARY:
+        try:
+            res = cloudinary.uploader.upload(
+                io.BytesIO(compressed_bytes),
+                folder='relan_mens_wear',
+                public_id=f"{sku_prefix}_{secrets.token_hex(4)}",
+                resource_type='image'
+            )
+            return res['secure_url'], None
+        except Exception as exc:
+            return None, f'Cloud image upload failed: {exc}'
+
+    return {'bytes': compressed_bytes, 'mime': mime_type}, None
 
 
 class DBWrapper:
@@ -213,6 +266,16 @@ def init_db():
         description TEXT,
         badge TEXT DEFAULT '',
         fabric_care TEXT DEFAULT ''
+    )''')
+
+    db.execute(f'''CREATE TABLE IF NOT EXISTS product_images (
+        id {pk},
+        product_id INTEGER NOT NULL,
+        image_url TEXT DEFAULT '',
+        image_data TEXT DEFAULT '',
+        mime_type TEXT DEFAULT 'image/webp',
+        sort_order INTEGER DEFAULT 0,
+        created_at TEXT
     )''')
 
     db.execute(f'''CREATE TABLE IF NOT EXISTS orders (
@@ -340,6 +403,12 @@ def init_db():
 init_db()
 
 
+@app.errorhandler(413)
+def request_entity_too_large(_err):
+    flash('Total upload size exceeded 25 MB. Please select fewer photos at once or smaller files.', 'danger')
+    return redirect(request.referrer or url_for('admin_dashboard'))
+
+
 def resolve_pincode_location(pincode):
     pin = (pincode or '').strip()
     if len(pin) != 6 or not pin.isdigit():
@@ -412,14 +481,12 @@ def verify_full_address(pincode, state, city, area):
             msg = f"Verified: {matched_area}, {loc['city']}, Maharashtra ({pin}) — {delivery_note}"
             return True, msg, zone, known_areas, False
 
-        # Suggest closest areas rather than failing hard
         msg = (
             f"Locality '{ar}' isn't listed under {loc['city']} ({pin}) yet. "
             f"Suggested areas: {', '.join(known_areas[:4])}. Proceeding with '{ar.title()}' — {delivery_note}"
         )
         return True, msg, zone, known_areas, True
 
-    # Regional Maharashtra fallback (non-exact PIN)
     resolved_city = ct.title() if len(ct) >= 2 else loc['city']
     resolved_area = ar.title() if len(ar) >= 2 else 'Main Market / Central Area'
     suggestion_only = not (len(ct) >= 2 and len(ar) >= 2)
@@ -445,6 +512,26 @@ def uploaded_file(filename):
     return send_from_directory(app.config['UPLOAD_FOLDER'], safe)
 
 
+@app.route('/product-image/<int:image_id>')
+def serve_product_image(image_id):
+    db = get_db()
+    try:
+        row = db.execute(
+            "SELECT image_data, mime_type FROM product_images WHERE id = ?",
+            (image_id,)
+        ).fetchone()
+    finally:
+        db.close()
+
+    if not row or not row['image_data']:
+        return 'Image not found', 404
+
+    binary = base64.b64decode(row['image_data'])
+    resp = Response(binary, mimetype=row['mime_type'] or 'image/webp')
+    resp.headers['Cache-Control'] = 'public, max-age=86400'
+    return resp
+
+
 @app.context_processor
 def inject_globals():
     wishlist_count = 0
@@ -460,11 +547,11 @@ def inject_globals():
 
 @app.template_filter('product_image_url')
 def product_image_url_filter(image_val):
-    """Returns external URL directly if it starts with http(s), otherwise serves from /uploads/."""
+    """Returns external URL or persistent /product-image/<id> route directly; otherwise /uploads/<file>."""
     val = (image_val or '').strip()
     if not val:
         return ''
-    if val.startswith(('http://', 'https://', 'data:image/')):
+    if val.startswith(('http://', 'https://', 'data:image/', '/product-image/')):
         return val
     return url_for('uploaded_file', filename=val)
 
@@ -510,6 +597,68 @@ def super_admin_required(f):
             return redirect(url_for('admin_dashboard'))
         return f(*args, **kwargs)
     return decorated
+
+
+def save_multiple_product_images(db, product_id, sku, files_list, urls_raw, replace_existing=False):
+    if replace_existing:
+        db.execute("DELETE FROM product_images WHERE product_id = ?", (product_id,))
+
+    existing_count = db.execute(
+        "SELECT COUNT(*) AS cnt FROM product_images WHERE product_id = ?",
+        (product_id,)
+    ).fetchone()['cnt']
+    order = existing_count
+    first_public_url = None
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    for file_storage in files_list:
+        if not file_storage or not file_storage.filename:
+            continue
+        stored, err = store_product_image(file_storage, sku)
+        if err:
+            return None, err
+        if isinstance(stored, str):
+            db.execute(
+                "INSERT INTO product_images (product_id, image_url, sort_order, created_at) VALUES (?, ?, ?, ?)",
+                (product_id, stored, order, now_str)
+            )
+            public_url = stored
+        else:
+            b64_data = base64.b64encode(stored['bytes']).decode('ascii')
+            db.execute(
+                "INSERT INTO product_images (product_id, image_data, mime_type, sort_order, created_at) VALUES (?, ?, ?, ?, ?)",
+                (product_id, b64_data, stored['mime'], order, now_str)
+            )
+            row = db.execute(
+                "SELECT id FROM product_images WHERE product_id = ? ORDER BY id DESC LIMIT 1",
+                (product_id,)
+            ).fetchone()
+            public_url = f"/product-image/{row['id']}"
+
+        if first_public_url is None:
+            first_public_url = public_url
+        order += 1
+
+    for raw_line in (urls_raw or '').replace(',', '\n').splitlines():
+        u = raw_line.strip()
+        if not u:
+            continue
+        if not u.startswith(('http://', 'https://')):
+            return None, f'Invalid image URL (must start with http:// or https://): {u}'
+        db.execute(
+            "INSERT INTO product_images (product_id, image_url, sort_order, created_at) VALUES (?, ?, ?, ?)",
+            (product_id, u, order, now_str)
+        )
+        if first_public_url is None:
+            first_public_url = u
+        order += 1
+
+    if first_public_url:
+        current_prod = db.execute("SELECT image FROM products WHERE id = ?", (product_id,)).fetchone()
+        if replace_existing or not (current_prod and current_prod['image']):
+            db.execute("UPDATE products SET image = ? WHERE id = ?", (first_public_url, product_id))
+
+    return first_public_url, None
 
 
 @app.route('/')
@@ -594,6 +743,18 @@ def product_detail(product_id):
         if not product:
             flash('Product not found.', 'danger')
             return redirect(url_for('index'))
+
+        gallery_rows = db.execute(
+            "SELECT id, image_url, image_data FROM product_images WHERE product_id = ? ORDER BY sort_order ASC, id ASC",
+            (product_id,)
+        ).fetchall()
+        gallery_urls = [
+            (r['image_url'] if r['image_url'] else f"/product-image/{r['id']}")
+            for r in gallery_rows
+        ]
+        if not gallery_urls and product['image']:
+            gallery_urls = [product_image_url_filter(product['image'])]
+
         reviews = db.execute("SELECT * FROM reviews WHERE product_id = ? ORDER BY id DESC", (product_id,)).fetchall()
         avg_rating = round(sum(r['rating'] for r in reviews) / len(reviews), 1) if reviews else 0
         in_wishlist = False
@@ -602,7 +763,14 @@ def product_detail(product_id):
                 "SELECT id FROM wishlist WHERE user_id = ? AND product_id = ?",
                 (session['user_id'], product_id)
             ).fetchone())
-        return render_template('product_detail.html', product=product, reviews=reviews, avg_rating=avg_rating, in_wishlist=in_wishlist)
+        return render_template(
+            'product_detail.html',
+            product=product,
+            gallery_urls=gallery_urls,
+            reviews=reviews,
+            avg_rating=avg_rating,
+            in_wishlist=in_wishlist
+        )
     finally:
         db.close()
 
@@ -974,7 +1142,6 @@ def checkout():
         flash(msg, 'danger')
         return redirect(url_for('view_cart'))
 
-    # Normalize suggested locality/city cleanly when suggestion_only is True
     if loc and loc['exact_match']:
         city = loc['city']
         if not area and suggestions:
@@ -1064,7 +1231,6 @@ def cancel_order(order_id):
     try:
         order = db.execute("SELECT * FROM orders WHERE id = ? AND user_id = ?", (order_id, session['user_id'])).fetchone()
         if order and order['status'] == 'Confirmed':
-            # Restore stock for items in format: "Name [Size: L] x2 | ..."
             for part in (order['items_summary'] or '').split(' | '):
                 if ' x' in part and part.endswith(tuple('0123456789')):
                     try:
@@ -1314,31 +1480,23 @@ def add_product():
         flash('SKU, Name, Category, and Sizes are required.', 'danger')
         return redirect(url_for('admin_dashboard'))
 
-    image_value = ''
-    image_url = (request.form.get('image_url') or '').strip()
-    file = request.files.get('image')
-
-    if file and file.filename:
-        saved_name, upload_err = save_uploaded_image(file, sku)
-        if upload_err:
-            flash(upload_err, 'danger')
-            return redirect(url_for('admin_dashboard'))
-        image_value = saved_name
-    elif image_url:
-        if image_url.startswith(('http://', 'https://')):
-            image_value = image_url
-        else:
-            flash('Image URL must start with http:// or https://', 'danger')
-            return redirect(url_for('admin_dashboard'))
+    files_list = request.files.getlist('images') + request.files.getlist('image')
+    urls_raw = (request.form.get('image_urls') or request.form.get('image_url') or '').strip()
 
     db = get_db()
     try:
         db.execute(
-            "INSERT INTO products (sku, name, category, price, sizes, stock, image, description, badge, fabric_care) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (sku, name, category, price, sizes, stock, image_value, description, badge, fabric_care)
+            "INSERT INTO products (sku, name, category, price, sizes, stock, image, description, badge, fabric_care) VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?)",
+            (sku, name, category, price, sizes, stock, description, badge, fabric_care)
         )
+        new_prod = db.execute("SELECT id FROM products WHERE sku = ?", (sku,)).fetchone()
+        _, img_err = save_multiple_product_images(db, new_prod['id'], sku, files_list, urls_raw, replace_existing=True)
+        if img_err:
+            db.rollback()
+            flash(img_err, 'danger')
+            return redirect(url_for('admin_dashboard'))
         db.commit()
-        flash(f'Product {name} ({sku}) published.', 'success')
+        flash(f'Product {name} ({sku}) published with persistent gallery images.', 'success')
     except Exception:
         db.rollback()
         flash(f'SKU {sku} already exists.', 'danger')
@@ -1350,32 +1508,28 @@ def add_product():
 @app.route('/admin/update-product-image/<int:product_id>', methods=['POST'])
 @admin_required
 def update_product_image(product_id):
-    image_url = (request.form.get('image_url') or '').strip()
-    file = request.files.get('image')
-    image_value = None
+    files_list = request.files.getlist('images') + request.files.getlist('image')
+    urls_raw = (request.form.get('image_urls') or request.form.get('image_url') or '').strip()
+    replace_mode = request.form.get('replace_images') == '1'
 
-    if file and file.filename:
-        saved_name, upload_err = save_uploaded_image(file, f"upd_{product_id}")
-        if upload_err:
-            flash(upload_err, 'danger')
-            return redirect(url_for('admin_dashboard'))
-        image_value = saved_name
-    elif image_url:
-        if not image_url.startswith(('http://', 'https://')):
-            flash('Image URL must start with http:// or https://', 'danger')
-            return redirect(url_for('admin_dashboard'))
-        image_value = image_url
+    has_files = any(f and f.filename for f in files_list)
+    if not has_files and not urls_raw:
+        flash('Please select one or more image files or paste valid image URLs.', 'warning')
+        return redirect(url_for('admin_dashboard'))
 
-    if image_value is not None:
-        db = get_db()
-        try:
-            db.execute("UPDATE products SET image = ? WHERE id = ?", (image_value, product_id))
-            db.commit()
-            flash('Product image updated successfully.', 'success')
-        finally:
-            db.close()
-    else:
-        flash('Please select a file or paste a valid image URL.', 'warning')
+    db = get_db()
+    try:
+        _, err = save_multiple_product_images(
+            db, product_id, f"prod_{product_id}", files_list, urls_raw, replace_existing=replace_mode
+        )
+        if err:
+            db.rollback()
+            flash(err, 'danger')
+            return redirect(url_for('admin_dashboard'))
+        db.commit()
+        flash('Product images saved permanently!', 'success')
+    finally:
+        db.close()
     return redirect(url_for('admin_dashboard'))
 
 
@@ -1402,6 +1556,7 @@ def update_order_status(order_id):
 def delete_product(product_id):
     db = get_db()
     try:
+        db.execute("DELETE FROM product_images WHERE product_id = ?", (product_id,))
         db.execute("DELETE FROM products WHERE id = ?", (product_id,))
         db.commit()
         flash('Product deleted.', 'info')
