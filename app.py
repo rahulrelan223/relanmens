@@ -20,7 +20,24 @@ except ImportError:
     HAS_PSYCOPG2 = False
 
 app = Flask(__name__)
-app.secret_key = os.environ.get('SECRET_KEY', 'relan-mens-wear-local-secret-key')
+
+IS_PRODUCTION = bool(os.environ.get('RENDER') or os.environ.get('DATABASE_URL'))
+_env_secret = os.environ.get('SECRET_KEY', '').strip()
+if _env_secret:
+    app.secret_key = _env_secret
+elif IS_PRODUCTION:
+    app.secret_key = secrets.token_hex(32)
+else:
+    app.secret_key = 'relan-mens-wear-local-dev-secret-key'
+
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE='Lax',
+    SESSION_COOKIE_SECURE=IS_PRODUCTION,
+    MAX_CONTENT_LENGTH=5 * 1024 * 1024,  # 5 MB upload cap
+)
+
+ALLOWED_IMAGE_EXTENSIONS = {'png', 'jpg', 'jpeg', 'webp', 'gif'}
 
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 USE_POSTGRES = bool(DATABASE_URL and HAS_PSYCOPG2)
@@ -35,8 +52,8 @@ os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 STORE_INFO = {
     'brand': 'Relan Mens Wear',
     'address': '3058 Agra Road, near 5 Kandil, Dhule, Maharashtra 424001',
-    'phone': '+91 98230 00000',
-    'upi_id': 'relanmenswear@upi',
+    'phone': os.environ.get('STORE_PHONE', '+91 98230 00000'),
+    'upi_id': os.environ.get('STORE_UPI_ID', 'relanmenswear@upi'),
     'hours': 'Mon–Sun: 10:30 AM – 9:30 PM',
     'local_pincodes': ['424001', '424002', '424003', '424004', '424005'],
     'free_shipping_threshold': 1000.0,
@@ -109,6 +126,23 @@ MAHARASHTRA_PINCODE_DIRECTORY = {
     '415612': {'state': 'Maharashtra', 'city': 'Ratnagiri', 'areas': ['Maruti Mandir', 'Nachane Road', 'Kuwarbav']},
     '416520': {'state': 'Maharashtra', 'city': 'Malvan', 'areas': ['Bunder Road', 'Chivla', 'Tarkarli Road']}
 }
+
+
+def is_allowed_image(filename):
+    if not filename or '.' not in filename:
+        return False
+    ext = filename.rsplit('.', 1)[1].strip().lower()
+    return ext in ALLOWED_IMAGE_EXTENSIONS
+
+
+def save_uploaded_image(file_storage, prefix):
+    if not file_storage or not file_storage.filename:
+        return None, None
+    if not is_allowed_image(file_storage.filename):
+        return None, 'Allowed image formats: PNG, JPG, JPEG, WEBP, GIF.'
+    safe_name = secure_filename(f"{prefix}_{secrets.token_hex(4)}_{file_storage.filename}")
+    file_storage.save(os.path.join(app.config['UPLOAD_FOLDER'], safe_name))
+    return safe_name, None
 
 
 class DBWrapper:
@@ -252,11 +286,27 @@ def init_db():
         created_at TEXT
     )''')
 
-    # Seed Super Admin
-    if not db.execute("SELECT id FROM users WHERE role = 'super_admin'").fetchone():
+    # Seed or sync Super Admin from environment variables (no hardcoded default password)
+    admin_name = os.environ.get('ADMIN_NAME', 'Main Owner').strip() or 'Main Owner'
+    admin_phone = ''.join(ch for ch in os.environ.get('ADMIN_PHONE', '9999999999') if ch.isdigit()) or '9999999999'
+    env_admin_password = os.environ.get('ADMIN_PASSWORD', '').strip()
+
+    existing_admin = db.execute("SELECT id, password FROM users WHERE role = 'super_admin' ORDER BY id ASC LIMIT 1").fetchone()
+    if not existing_admin:
+        initial_pw = env_admin_password or secrets.token_urlsafe(12)
         db.execute(
-            "INSERT INTO users (name, phone, password, role, created_at) VALUES (?, ?, ?, ?, ?)",
-            ('Main Owner', '9999999999', generate_password_hash('admin123'), 'super_admin', datetime.now().strftime("%Y-%m-%d %H:%M"))
+            "INSERT INTO users (name, phone, password, role, created_at) VALUES (?, ?, ?, 'super_admin', ?)",
+            (admin_name, admin_phone, generate_password_hash(initial_pw), datetime.now().strftime("%Y-%m-%d %H:%M"))
+        )
+        if not env_admin_password:
+            app.logger.warning(
+                "No ADMIN_PASSWORD env var set; generated a one-time super_admin password for %s: %s",
+                admin_phone, initial_pw
+            )
+    elif env_admin_password and not check_password_hash(existing_admin['password'], env_admin_password):
+        db.execute(
+            "UPDATE users SET name = ?, phone = ?, password = ? WHERE id = ?",
+            (admin_name, admin_phone, generate_password_hash(env_admin_password), existing_admin['id'])
         )
 
     # Seed Coupons
@@ -323,44 +373,76 @@ def resolve_pincode_location(pincode):
 
 
 def verify_full_address(pincode, state, city, area):
+    """
+    Validates PIN & basic location and returns *suggestions* instead of blocking
+    when a locality is blank or not yet listed in the directory.
+    Returns: (is_valid, message, zone, suggestions, is_suggestion_only)
+    """
     pin = (pincode or '').strip()
-    st = (state or '').strip().lower()
-    ct = (city or '').strip().lower()
-    ar = (area or '').strip().lower()
+    st = (state or '').strip()
+    ct = (city or '').strip()
+    ar = (area or '').strip()
 
     if len(pin) != 6 or not pin.isdigit():
-        return False, 'Enter a valid 6-digit Maharashtra PIN code.', None, []
+        return False, 'Please enter a valid 6-digit PIN code (e.g., 424001 for Dhule).', None, ['424001', '411001', '400001'], False
+
     loc = resolve_pincode_location(pin)
     if not loc:
-        return False, f"PIN {pin} is outside Maharashtra coverage (40–44).", None, []
-    if st and loc['state'].lower() != st:
-        return False, f"PIN {pin} belongs to Maharashtra, not '{state.strip()}'.", None, loc['areas']
-    if loc['exact_match']:
-        if ct and loc['city'].lower() != ct:
-            return False, f"PIN {pin} belongs to {loc['city']}, not '{city.strip()}'.", None, loc['areas']
-        if not ar:
-            return False, f"Enter your locality for {loc['city']} ({pin}). Suggested: {', '.join(loc['areas'][:4])}.", None, loc['areas']
-        matched_area = next((a for a in loc['areas'] if ar in a.lower() or a.lower() in ar), None)
-        if not matched_area:
-            return False, f"Locality '{area.strip()}' does not match PIN {pin} ({loc['city']}). Known areas: {', '.join(loc['areas'][:4])}.", None, loc['areas']
-        resolved_area, resolved_city = matched_area, loc['city']
-    else:
-        if len(ct) < 2 or len(ar) < 2:
-            return False, f"State captured as Maharashtra for PIN {pin}. Enter City and Locality/Area.", None, []
-        resolved_area, resolved_city = area.strip().title(), city.strip().title()
+        return False, f"PIN {pin} is outside our Maharashtra coverage (PINs starting with 40–44). Try 424001 (Dhule).", None, ['424001'], False
 
     zone = 'local' if pin in STORE_INFO['local_pincodes'] else 'national'
+    delivery_note = "FREE local delivery!" if zone == 'local' else "Delivery available."
+
+    if loc['exact_match']:
+        resolved_city = ct.title() if ct and ct.lower() != loc['city'].lower() else loc['city']
+        known_areas = loc['areas']
+        if not ar:
+            suggested_default = known_areas[0] if known_areas else resolved_city
+            msg = (
+                f"Suggestion for {loc['city']} ({pin}): Select or enter a locality such as "
+                f"{', '.join(known_areas[:4])}. Using '{suggested_default}' as a starting suggestion — {delivery_note}"
+            )
+            return True, msg, zone, known_areas, True
+
+        matched_area = next(
+            (a for a in known_areas if ar.lower() in a.lower() or a.lower() in ar.lower()),
+            None
+        )
+        if matched_area:
+            msg = f"Verified: {matched_area}, {loc['city']}, Maharashtra ({pin}) — {delivery_note}"
+            return True, msg, zone, known_areas, False
+
+        # Suggest closest areas rather than failing hard
+        msg = (
+            f"Locality '{ar}' isn't listed under {loc['city']} ({pin}) yet. "
+            f"Suggested areas: {', '.join(known_areas[:4])}. Proceeding with '{ar.title()}' — {delivery_note}"
+        )
+        return True, msg, zone, known_areas, True
+
+    # Regional Maharashtra fallback (non-exact PIN)
+    resolved_city = ct.title() if len(ct) >= 2 else loc['city']
+    resolved_area = ar.title() if len(ar) >= 2 else 'Main Market / Central Area'
+    suggestion_only = not (len(ct) >= 2 and len(ar) >= 2)
     msg = (
-        f"Verified: {resolved_area}, {resolved_city}, Maharashtra ({pin}) — FREE local delivery!"
-        if zone == 'local'
-        else f"Verified: {resolved_area}, {resolved_city}, Maharashtra ({pin}) — Delivery available."
+        f"Suggested location for PIN {pin}: {resolved_area}, {resolved_city}, Maharashtra — {delivery_note} "
+        f"(You can refine City and Locality/Area anytime.)"
+        if suggestion_only
+        else f"Verified: {resolved_area}, {resolved_city}, Maharashtra ({pin}) — {delivery_note}"
     )
-    return True, msg, zone, loc['areas']
+    return True, msg, zone, [resolved_area, 'Station Road', 'Market Area'], suggestion_only
+
+
+@app.route('/health')
+def health():
+    return jsonify({'status': 'ok', 'service': STORE_INFO['brand']}), 200
 
 
 @app.route('/uploads/<path:filename>')
 def uploaded_file(filename):
-    return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
+    safe = secure_filename(filename)
+    if not safe:
+        return 'Not found', 404
+    return send_from_directory(app.config['UPLOAD_FOLDER'], safe)
 
 
 @app.context_processor
@@ -528,7 +610,10 @@ def product_detail(product_id):
 @app.route('/product/<int:product_id>/review', methods=['POST'])
 @login_required
 def add_review(product_id):
-    rating = int(request.form.get('rating') or 5)
+    try:
+        rating = int(request.form.get('rating') or 5)
+    except ValueError:
+        rating = 0
     comment = (request.form.get('comment') or '').strip()
     if rating < 1 or rating > 5 or not comment:
         flash('Please provide both a 1–5 star rating and a review comment.', 'danger')
@@ -588,16 +673,23 @@ def pincode_info(pincode):
     loc = resolve_pincode_location(pincode)
     if loc:
         return jsonify({'found': True, 'state': loc['state'], 'city': loc['city'], 'areas': loc['areas'], 'exact_match': loc['exact_match']})
-    return jsonify({'found': False, 'areas': []})
+    return jsonify({'found': False, 'suggestions': ['424001'], 'areas': []})
 
 
 @app.route('/verify-address', methods=['POST'])
 def verify_address():
     data = request.get_json() or {}
-    ok, msg, zone, areas = verify_full_address(
+    ok, msg, zone, suggestions, suggestion_only = verify_full_address(
         data.get('pincode', ''), data.get('state', ''), data.get('city', ''), data.get('area', '')
     )
-    return jsonify({'valid': ok, 'message': msg, 'zone': zone, 'areas': areas})
+    return jsonify({
+        'valid': ok,
+        'message': msg,
+        'zone': zone,
+        'suggestions': suggestions,
+        'areas': suggestions,
+        'suggestion_only': suggestion_only
+    })
 
 
 @app.route('/support', methods=['GET', 'POST'])
@@ -691,16 +783,20 @@ def verify_login_otp():
 def auth():
     if request.method == 'POST':
         action = request.form.get('action')
-        phone = (request.form.get('phone') or '').strip()
+        phone = ''.join(ch for ch in (request.form.get('phone') or '') if ch.isdigit())
         password = request.form.get('password') or ''
         db = get_db()
         try:
             if action == 'register':
                 name = (request.form.get('name') or '').strip()
-                if db.execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone():
+                if not name:
+                    flash('Please enter your full name.', 'danger')
+                elif db.execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone():
                     flash('Phone number already registered. Please log in.', 'danger')
                 elif len(phone) < 10:
-                    flash('Please enter a valid mobile number.', 'danger')
+                    flash('Please enter a valid 10-digit mobile number.', 'danger')
+                elif len(password) < 6:
+                    flash('Password must be at least 6 characters.', 'danger')
                 else:
                     db.execute(
                         "INSERT INTO users (name, phone, password, role, created_at) VALUES (?, ?, ?, 'customer', ?)",
@@ -722,8 +818,8 @@ def auth():
                 user = db.execute("SELECT id, name FROM users WHERE phone = ?", (phone,)).fetchone()
                 if not user:
                     flash('No account found with that registered phone number.', 'danger')
-                elif len(new_password) < 4:
-                    flash('New password must be at least 4 characters.', 'danger')
+                elif len(new_password) < 6:
+                    flash('New password must be at least 6 characters.', 'danger')
                 elif new_password != confirm_password:
                     flash('New password and confirmation do not match.', 'danger')
                 else:
@@ -756,8 +852,15 @@ def calculate_coupon_discount(db, code, subtotal):
 
 @app.route('/add-to-cart/<int:product_id>', methods=['POST'])
 def add_to_cart(product_id):
-    size = request.form.get('size', 'M')
-    qty = int(request.form.get('qty', 1))
+    size = (request.form.get('size') or 'M').strip().upper()
+    try:
+        qty = int(request.form.get('qty') or 1)
+    except ValueError:
+        qty = 1
+    if qty < 1:
+        flash('Quantity must be at least 1.', 'warning')
+        return redirect(request.referrer or url_for('index'))
+
     db = get_db()
     try:
         product = db.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
@@ -846,27 +949,44 @@ def checkout():
         flash('Your cart is empty.', 'warning')
         return redirect(url_for('index'))
 
-    phone = (request.form.get('phone') or '').strip()
+    phone = ''.join(ch for ch in (request.form.get('phone') or '') if ch.isdigit())
     pincode = (request.form.get('pincode') or '').strip()
     loc = resolve_pincode_location(pincode)
-    state = (request.form.get('state') or (loc['state'] if loc else 'Maharashtra')).strip()
+    state = (request.form.get('state') or (loc['state'] if loc else 'Maharashtra')).strip() or 'Maharashtra'
     city = (request.form.get('city') or (loc['city'] if loc and loc['exact_match'] else '')).strip()
     area = (request.form.get('area') or '').strip()
     street_address = (request.form.get('street_address') or '').strip()
     payment_method = (request.form.get('payment_method') or 'Cash on Delivery').strip()
     payment_ref = (request.form.get('payment_ref') or '').strip()
 
+    if len(phone) < 10:
+        flash('Please enter a valid 10-digit contact phone number.', 'danger')
+        return redirect(url_for('view_cart'))
     if not street_address:
         flash('Please enter your house/building/street address.', 'danger')
         return redirect(url_for('view_cart'))
     if payment_method == 'Prepaid UPI' and not payment_ref:
-        flash('Please enter the 12-digit UPI Transaction Reference ID for Prepaid UPI orders.', 'danger')
+        flash('Please enter the UPI Transaction Reference ID for Prepaid UPI orders.', 'danger')
         return redirect(url_for('view_cart'))
 
-    ok, msg, _, _ = verify_full_address(pincode, state, city, area)
+    ok, msg, _, suggestions, suggestion_only = verify_full_address(pincode, state, city, area)
     if not ok:
-        flash(f'Address verification failed: {msg}', 'danger')
+        flash(msg, 'danger')
         return redirect(url_for('view_cart'))
+
+    # Normalize suggested locality/city cleanly when suggestion_only is True
+    if loc and loc['exact_match']:
+        city = loc['city']
+        if not area and suggestions:
+            area = suggestions[0]
+        elif area:
+            area = area.title()
+    else:
+        city = (city or (loc['city'] if loc else 'Maharashtra')).title()
+        area = (area or (suggestions[0] if suggestions else 'Main Area')).title()
+
+    if suggestion_only:
+        flash(msg, 'info')
 
     db = get_db()
     try:
@@ -875,16 +995,16 @@ def checkout():
         for _, item in cart.items():
             product_id = item.get('product_id')
             qty = int(item.get('qty', 0))
-            price = float(item.get('price', 0))
             if qty <= 0:
                 continue
-            prod = db.execute("SELECT stock, name FROM products WHERE id = ?", (product_id,)).fetchone()
+            prod = db.execute("SELECT stock, name, price FROM products WHERE id = ?", (product_id,)).fetchone()
             if not prod or prod['stock'] < qty:
                 db.rollback()
                 flash(f"Insufficient stock for {item.get('name', 'item')}. Please update your cart.", 'danger')
                 return redirect(url_for('view_cart'))
             db.execute("UPDATE products SET stock = stock - ? WHERE id = ?", (qty, product_id))
-            subtotal += price * qty
+            unit_price = float(prod['price'])
+            subtotal += unit_price * qty
             summary_lines.append(f"{prod['name']} [Size: {item.get('size', 'M')}] x{qty}")
 
         if not summary_lines:
@@ -895,7 +1015,7 @@ def checkout():
         coupon_code, discount_amount, _ = calculate_coupon_discount(db, session.get('coupon_code', ''), subtotal)
         discounted_subtotal = max(0.0, subtotal - discount_amount)
         shipping_fee = 0.0 if (pincode in STORE_INFO['local_pincodes'] or discounted_subtotal >= STORE_INFO['free_shipping_threshold']) else STORE_INFO['standard_shipping_fee']
-        total_amount = discounted_subtotal + shipping_fee
+        total_amount = round(discounted_subtotal + shipping_fee, 2)
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
 
         db.execute('''INSERT INTO orders
@@ -916,7 +1036,7 @@ def checkout():
         db.commit()
         session['cart'] = {}
         session.pop('coupon_code', None)
-        flash('Order placed successfully! Stock and order are saved reliably.', 'success')
+        flash('Order placed successfully! Your order and live stock have been saved.', 'success')
         return redirect(url_for('my_orders'))
     except Exception as exc:
         db.rollback()
@@ -944,11 +1064,25 @@ def cancel_order(order_id):
     try:
         order = db.execute("SELECT * FROM orders WHERE id = ? AND user_id = ?", (order_id, session['user_id'])).fetchone()
         if order and order['status'] == 'Confirmed':
+            # Restore stock for items in format: "Name [Size: L] x2 | ..."
+            for part in (order['items_summary'] or '').split(' | '):
+                if ' x' in part and part.endswith(tuple('0123456789')):
+                    try:
+                        name_part, qty_str = part.rsplit(' x', 1)
+                        qty_val = int(qty_str.strip())
+                        prod_name = name_part.split(' [Size:')[0].strip()
+                        if qty_val > 0 and prod_name:
+                            db.execute("UPDATE products SET stock = stock + ? WHERE name = ?", (qty_val, prod_name))
+                    except ValueError:
+                        pass
             db.execute("UPDATE orders SET status = 'Cancelled' WHERE id = ?", (order_id,))
             db.commit()
-            flash(f'Order #{order_id} has been cancelled.', 'info')
+            flash(f'Order #{order_id} has been cancelled and stock restored.', 'info')
         else:
             flash('Only orders in Confirmed status can be cancelled directly.', 'warning')
+    except Exception as exc:
+        db.rollback()
+        flash(f'Could not cancel order: {exc}', 'danger')
     finally:
         db.close()
     return redirect(url_for('my_orders'))
@@ -1015,11 +1149,46 @@ def admin_dashboard():
         db.close()
 
 
+@app.route('/admin/change-password', methods=['POST'])
+@admin_required
+def change_admin_password():
+    current_password = request.form.get('current_password') or ''
+    new_password = request.form.get('new_password') or ''
+    confirm_password = request.form.get('confirm_password') or ''
+
+    if len(new_password) < 6:
+        flash('New admin password must be at least 6 characters.', 'danger')
+        return redirect(url_for('admin_dashboard'))
+    if new_password != confirm_password:
+        flash('New password and confirmation do not match.', 'danger')
+        return redirect(url_for('admin_dashboard'))
+
+    db = get_db()
+    try:
+        user = db.execute("SELECT id, password FROM users WHERE id = ?", (session['user_id'],)).fetchone()
+        if not user or not check_password_hash(user['password'], current_password):
+            flash('Current password is incorrect.', 'danger')
+            return redirect(url_for('admin_dashboard'))
+        db.execute("UPDATE users SET password = ? WHERE id = ?", (generate_password_hash(new_password), user['id']))
+        db.commit()
+        flash('Admin password updated successfully.', 'success')
+    finally:
+        db.close()
+    return redirect(url_for('admin_dashboard'))
+
+
 @app.route('/admin/update-product/<int:product_id>', methods=['POST'])
 @admin_required
 def update_product_inline(product_id):
-    price = float(request.form.get('price') or 0)
-    stock = int(request.form.get('stock') or 0)
+    try:
+        price = float(request.form.get('price') or 0)
+        stock = int(request.form.get('stock') or 0)
+    except ValueError:
+        flash('Invalid price or stock value.', 'danger')
+        return redirect(url_for('admin_dashboard'))
+    if price < 0 or stock < 0:
+        flash('Price and stock cannot be negative.', 'danger')
+        return redirect(url_for('admin_dashboard'))
     db = get_db()
     try:
         db.execute("UPDATE products SET price = ?, stock = ? WHERE id = ?", (price, stock, product_id))
@@ -1035,8 +1204,12 @@ def update_product_inline(product_id):
 def add_coupon():
     code = (request.form.get('code') or '').strip().upper()
     discount_type = request.form.get('discount_type') or 'percent'
-    discount_value = float(request.form.get('discount_value') or 0)
-    min_order = float(request.form.get('min_order') or 0)
+    try:
+        discount_value = float(request.form.get('discount_value') or 0)
+        min_order = float(request.form.get('min_order') or 0)
+    except ValueError:
+        flash('Enter numeric values for discount and minimum order.', 'danger')
+        return redirect(url_for('admin_dashboard'))
     if not code or discount_value <= 0:
         flash('Enter a valid coupon code and discount amount.', 'danger')
         return redirect(url_for('admin_dashboard'))
@@ -1126,21 +1299,31 @@ def add_product():
     sku = (request.form.get('sku') or '').strip().upper()
     name = (request.form.get('name') or '').strip()
     category = (request.form.get('category') or '').strip()
-    price = float(request.form.get('price') or 0)
+    try:
+        price = float(request.form.get('price') or 0)
+        stock = int(request.form.get('stock') or 0)
+    except ValueError:
+        flash('Invalid price or stock value.', 'danger')
+        return redirect(url_for('admin_dashboard'))
     sizes = (request.form.get('sizes') or '').strip().upper()
-    stock = int(request.form.get('stock') or 0)
     badge = (request.form.get('badge') or '').strip()
     fabric_care = (request.form.get('fabric_care') or '').strip()
     description = (request.form.get('description') or '').strip()
+
+    if not sku or not name or not category or not sizes:
+        flash('SKU, Name, Category, and Sizes are required.', 'danger')
+        return redirect(url_for('admin_dashboard'))
 
     image_value = ''
     image_url = (request.form.get('image_url') or '').strip()
     file = request.files.get('image')
 
     if file and file.filename:
-        filename = secure_filename(f"{sku}_{file.filename}")
-        file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
-        image_value = filename
+        saved_name, upload_err = save_uploaded_image(file, sku)
+        if upload_err:
+            flash(upload_err, 'danger')
+            return redirect(url_for('admin_dashboard'))
+        image_value = saved_name
     elif image_url:
         if image_url.startswith(('http://', 'https://')):
             image_value = image_url
@@ -1172,9 +1355,11 @@ def update_product_image(product_id):
     image_value = None
 
     if file and file.filename:
-        filename = secure_filename(f"upd_{product_id}_{file.filename}")
-        file.save(os.path.join(app.config['UPLOAD_FOLDER'], filename))
-        image_value = filename
+        saved_name, upload_err = save_uploaded_image(file, f"upd_{product_id}")
+        if upload_err:
+            flash(upload_err, 'danger')
+            return redirect(url_for('admin_dashboard'))
+        image_value = saved_name
     elif image_url:
         if not image_url.startswith(('http://', 'https://')):
             flash('Image URL must start with http:// or https://', 'danger')
@@ -1197,7 +1382,11 @@ def update_product_image(product_id):
 @app.route('/admin/update-order/<int:order_id>', methods=['POST'])
 @admin_required
 def update_order_status(order_id):
-    new_status = request.form.get('status')
+    new_status = (request.form.get('status') or '').strip()
+    allowed_statuses = {'Confirmed', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered', 'Exchange Requested', 'Cancelled'}
+    if new_status not in allowed_statuses:
+        flash('Invalid order status.', 'danger')
+        return redirect(url_for('admin_dashboard'))
     db = get_db()
     try:
         db.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
@@ -1225,10 +1414,10 @@ def delete_product(product_id):
 @super_admin_required
 def create_staff_admin():
     name = (request.form.get('staff_name') or '').strip()
-    phone = (request.form.get('staff_phone') or '').strip()
+    phone = ''.join(ch for ch in (request.form.get('staff_phone') or '') if ch.isdigit())
     password = (request.form.get('staff_password') or '').strip()
-    if not name or not phone or not password:
-        flash('All fields are required to create an admin credential.', 'danger')
+    if not name or len(phone) < 10 or len(password) < 6:
+        flash('Provide a name, valid 10-digit phone/login ID, and password (6+ chars).', 'danger')
         return redirect(url_for('admin_dashboard'))
     db = get_db()
     try:
