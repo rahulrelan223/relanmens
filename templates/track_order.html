@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="max-w-3xl mx-auto py-6 px-3">
+    <h1 class="text-2xl font-extrabold text-slate-900 mb-2">Track Your Order</h1>
+    <p class="text-xs sm:text-sm text-slate-600 mb-5">
+        Enter your Tracking Code (such as <code class="font-bold">RLN-...</code>), Order ID, or registered mobile number.
+    </p>
+
+    <form method="POST" action="{{ url_for('track_order') }}" class="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+        <input type="text" name="code" value="{{ code_input }}" placeholder="Tracking Code or Order ID"
+               class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <input type="text" name="phone" value="{{ phone_input }}" placeholder="10-Digit Mobile Number"
+               class="border border-slate-300 rounded-lg px-3 py-2 text-sm">
+        <button type="submit" class="bg-slate-900 hover:bg-amber-500 hover:text-slate-950 text-white font-bold rounded-lg px-4 py-2 text-sm transition">
+            Track Order
+        </button>
+    </form>
+
+    {% if order %}
+    <div class="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div class="flex flex-wrap justify-between items-start gap-2 border-b border-slate-100 pb-3">
+            <div>
+                <p class="text-xs font-bold uppercase text-amber-600">Tracking Code: {{ order.tracking_code or ('ORD-' ~ order.id) }}</p>
+                <h2 class="text-lg font-extrabold text-slate-900">Order #{{ order.id }} — {{ order.status }}</h2>
+                <p class="text-xs text-slate-500">Placed on {{ order.order_date }}</p>
+            </div>
+            <div class="text-right">
+                <p class="text-lg font-extrabold text-slate-900">₹{{ "%.2f"|format(order.total_amount) }}</p>
+                <p class="text-xs text-slate-500">{{ order.payment_method }}</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
+            {% set current_idx = stages.index(order.status) if order.status in stages else 0 %}
+            {% for st in stages %}
+            <div class="p-2 rounded-lg border {% if loop.index0 <= current_idx and order.status != 'Cancelled' %}bg-emerald-50 border-emerald-300 text-emerald-900 font-bold{% else %}bg-slate-50 border-slate-200 text-slate-400{% endif %}">
+                {{ st }}
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="text-xs sm:text-sm text-slate-700 space-y-1">
+            <p><strong>Items:</strong> {{ order.items_summary }}</p>
+            <p><strong>Delivery Address:</strong> {{ order.street_address }}, {{ order.area }}, {{ order.city }}, {{ order.state }} - {{ order.pincode }}</p>
+        </div>
+
+        <div class="flex flex-wrap gap-3 pt-2">
+            <a href="{{ url_for('view_invoice', order_id=order.id) }}" class="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-800">
+                View Invoice
+            </a>
+            <a href="{{ order | whatsapp_link }}" target="_blank" rel="noopener" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white">
+                Share / Open WhatsApp Update
+            </a>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

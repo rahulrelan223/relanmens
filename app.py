@@ -1,9 +1,13 @@
 import base64
 import io
+import json
 import os
 import secrets
 import sqlite3
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from datetime import datetime
 from functools import wraps
 from urllib.parse import quote
@@ -49,7 +53,7 @@ app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE='Lax',
     SESSION_COOKIE_SECURE=IS_PRODUCTION,
-    MAX_CONTENT_LENGTH=25 * 1024 * 1024,  # 25 MB upload cap for multi-photo uploads
+    MAX_CONTENT_LENGTH=25 * 1024 * 1024,
 )
 
 ALLOWED_IMAGE_EXTENSIONS = {'png', 'jpg', 'jpeg', 'webp', 'gif'}
@@ -74,6 +78,9 @@ STORE_INFO = {
     'free_shipping_threshold': 1000.0,
     'standard_shipping_fee': 80.0
 }
+DEFAULT_PUBLIC_BASE_URL = 'https://relanmenswear.onrender.com'
+DEFAULT_FAST2SMS_ROUTE = 'q'
+DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
 
 OTP_EXPIRY_SECONDS = 300
 MAX_OTP_ATTEMPTS = 5
@@ -143,6 +150,13 @@ MAHARASHTRA_PINCODE_DIRECTORY = {
 }
 
 
+def normalize_phone(raw_phone):
+    digits = ''.join(ch for ch in str(raw_phone or '') if ch.isdigit())
+    if len(digits) == 12 and digits.startswith('91'):
+        digits = digits[2:]
+    return digits
+
+
 def is_allowed_image(filename):
     if not filename or '.' not in filename:
         return False
@@ -151,7 +165,7 @@ def is_allowed_image(filename):
 
 
 def compress_image_bytes(raw_bytes, max_dim=1400, quality=82):
-    """Resizes and converts large photos to WebP so they load fast and stay compact."""
+    """Resizes and converts large photos to WebP when Pillow is available."""
     if not HAS_PIL:
         return raw_bytes, 'image/jpeg'
     try:
@@ -167,11 +181,6 @@ def compress_image_bytes(raw_bytes, max_dim=1400, quality=82):
 
 
 def store_product_image(file_storage, sku_prefix):
-    """
-    Stores an uploaded image persistently:
-    1. Uploads to Cloudinary if CLOUDINARY_URL is configured (returns https:// URL).
-    2. Otherwise returns compressed bytes/mime to persist directly in PostgreSQL/SQLite.
-    """
     if not file_storage or not file_storage.filename:
         return None, None
     if not is_allowed_image(file_storage.filename):
@@ -193,9 +202,83 @@ def store_product_image(file_storage, sku_prefix):
             )
             return res['secure_url'], None
         except Exception as exc:
-            return None, f'Cloud image upload failed: {exc}'
+            app.logger.warning("Cloudinary upload failed, falling back to DB storage: %s", exc)
 
     return {'bytes': compressed_bytes, 'mime': mime_type}, None
+
+
+def _insert_db_product_image(db, product_id, b64_data, mime_type, order, now_str):
+    if db.is_pg:
+        row = db.execute(
+            """INSERT INTO product_images (product_id, image_data, mime_type, sort_order, created_at)
+               VALUES (%s, %s, %s, %s, %s) RETURNING id""",
+            (product_id, b64_data, mime_type, order, now_str)
+        ).fetchone()
+        return row['id']
+    cur = db.execute(
+        """INSERT INTO product_images (product_id, image_data, mime_type, sort_order, created_at)
+           VALUES (?, ?, ?, ?, ?)""",
+        (product_id, b64_data, mime_type, order, now_str)
+    )
+    return cur.lastrowid
+
+
+def save_multiple_product_images(db, product_id, sku, files_list, urls_raw, replace_existing=False):
+    if replace_existing:
+        db.execute("DELETE FROM product_images WHERE product_id = ?", (product_id,))
+
+    existing_count = db.execute(
+        "SELECT COUNT(*) AS cnt FROM product_images WHERE product_id = ?",
+        (product_id,)
+    ).fetchone()['cnt']
+    order = existing_count
+    first_public_url = None
+    warnings = []
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    for file_storage in files_list:
+        if not file_storage or not file_storage.filename:
+            continue
+        stored, err = store_product_image(file_storage, sku)
+        if err:
+            warnings.append(err)
+            continue
+        if isinstance(stored, str):
+            db.execute(
+                "INSERT INTO product_images (product_id, image_url, sort_order, created_at) VALUES (?, ?, ?, ?)",
+                (product_id, stored, order, now_str)
+            )
+            public_url = stored
+        else:
+            b64_data = base64.b64encode(stored['bytes']).decode('ascii')
+            img_id = _insert_db_product_image(db, product_id, b64_data, stored['mime'], order, now_str)
+            public_url = f"/product-image/{img_id}"
+
+        if first_public_url is None:
+            first_public_url = public_url
+        order += 1
+
+    for raw_line in (urls_raw or '').replace(',', '\n').splitlines():
+        u = raw_line.strip()
+        if not u:
+            continue
+        if not u.startswith(('http://', 'https://')):
+            warnings.append(f"Skipped invalid URL '{u}' (must start with http:// or https://).")
+            continue
+        db.execute(
+            "INSERT INTO product_images (product_id, image_url, sort_order, created_at) VALUES (?, ?, ?, ?)",
+            (product_id, u, order, now_str)
+        )
+        if first_public_url is None:
+            first_public_url = u
+        order += 1
+
+    if first_public_url:
+        current_prod = db.execute("SELECT image FROM products WHERE id = ?", (product_id,)).fetchone()
+        if replace_existing or not (current_prod and current_prod['image']):
+            db.execute("UPDATE products SET image = ? WHERE id = ?", (first_public_url, product_id))
+
+    return first_public_url, "; ".join(warnings) if warnings else None
 
 
 class DBWrapper:
@@ -235,6 +318,15 @@ def get_db():
     return DBWrapper(conn, False)
 
 
+def _ensure_column(db, table, col_name, col_def):
+    if db.is_pg:
+        db.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col_name} {col_def}")
+    else:
+        cols = [r['name'] for r in db.execute(f"PRAGMA table_info({table})").fetchall()]
+        if col_name not in cols:
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
+
+
 def init_db():
     db = get_db()
     pk = "SERIAL PRIMARY KEY" if db.is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
@@ -246,11 +338,33 @@ def init_db():
         phone TEXT UNIQUE NOT NULL,
         password TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'customer',
+        phone_verified INTEGER DEFAULT 0,
         saved_pincode TEXT DEFAULT '',
         saved_state TEXT DEFAULT 'Maharashtra',
         saved_city TEXT DEFAULT '',
         saved_area TEXT DEFAULT '',
         saved_street TEXT DEFAULT '',
+        created_at TEXT
+    )''')
+
+    db.execute(f'''CREATE TABLE IF NOT EXISTS otp_verifications (
+        id {pk},
+        phone TEXT NOT NULL,
+        purpose TEXT NOT NULL DEFAULT 'login',
+        code_hash TEXT NOT NULL,
+        expires_at {real_t} NOT NULL,
+        attempts INTEGER DEFAULT 0,
+        verified INTEGER DEFAULT 0,
+        created_at TEXT
+    )''')
+
+    db.execute(f'''CREATE TABLE IF NOT EXISTS outbound_messages (
+        id {pk},
+        recipient_phone TEXT NOT NULL,
+        channel TEXT NOT NULL DEFAULT 'sms_whatsapp',
+        message_type TEXT NOT NULL DEFAULT 'order_confirmation',
+        body TEXT NOT NULL,
+        delivery_status TEXT NOT NULL DEFAULT 'queued',
         created_at TEXT
     )''')
 
@@ -280,6 +394,7 @@ def init_db():
 
     db.execute(f'''CREATE TABLE IF NOT EXISTS orders (
         id {pk},
+        tracking_code TEXT DEFAULT '',
         user_id INTEGER NOT NULL,
         customer_name TEXT NOT NULL,
         phone TEXT NOT NULL,
@@ -349,16 +464,23 @@ def init_db():
         created_at TEXT
     )''')
 
-    # Seed or sync Super Admin from environment variables (no hardcoded default password)
+    _ensure_column(db, 'users', 'phone_verified', 'INTEGER DEFAULT 0')
+    _ensure_column(db, 'orders', 'tracking_code', "TEXT DEFAULT ''")
+
+    legacy_orders = db.execute("SELECT id FROM orders WHERE tracking_code IS NULL OR tracking_code = ''").fetchall()
+    for row in legacy_orders:
+        code = f"RLN-{row['id']:05d}-{secrets.token_hex(2).upper()}"
+        db.execute("UPDATE orders SET tracking_code = ? WHERE id = ?", (code, row['id']))
+
     admin_name = os.environ.get('ADMIN_NAME', 'Main Owner').strip() or 'Main Owner'
-    admin_phone = ''.join(ch for ch in os.environ.get('ADMIN_PHONE', '9999999999') if ch.isdigit()) or '9999999999'
+    admin_phone = normalize_phone(os.environ.get('ADMIN_PHONE', '9999999999')) or '9999999999'
     env_admin_password = os.environ.get('ADMIN_PASSWORD', '').strip()
 
     existing_admin = db.execute("SELECT id, password FROM users WHERE role = 'super_admin' ORDER BY id ASC LIMIT 1").fetchone()
     if not existing_admin:
         initial_pw = env_admin_password or secrets.token_urlsafe(12)
         db.execute(
-            "INSERT INTO users (name, phone, password, role, created_at) VALUES (?, ?, ?, 'super_admin', ?)",
+            "INSERT INTO users (name, phone, password, role, phone_verified, created_at) VALUES (?, ?, ?, 'super_admin', 1, ?)",
             (admin_name, admin_phone, generate_password_hash(initial_pw), datetime.now().strftime("%Y-%m-%d %H:%M"))
         )
         if not env_admin_password:
@@ -372,7 +494,6 @@ def init_db():
             (admin_name, admin_phone, generate_password_hash(env_admin_password), existing_admin['id'])
         )
 
-    # Seed Coupons
     cnt_coupons = db.execute("SELECT COUNT(*) AS cnt FROM coupons").fetchone()['cnt']
     if cnt_coupons == 0:
         for row in [
@@ -384,7 +505,6 @@ def init_db():
                 row
             )
 
-    # Seed Banners
     cnt_banners = db.execute("SELECT COUNT(*) AS cnt FROM promo_banners").fetchone()['cnt']
     if cnt_banners == 0:
         for row in [
@@ -401,6 +521,183 @@ def init_db():
 
 
 init_db()
+
+
+def dispatch_outbound_message(db, phone, message_text, message_type='order_confirmation'):
+    clean_phone = normalize_phone(phone)
+    e164_phone = f"+91{clean_phone}" if len(clean_phone) == 10 else f"+{clean_phone}"
+    status = 'logged'
+
+    fast2sms_key = os.environ.get('FAST2SMS_API_KEY', '').strip()
+    fast2sms_route = (os.environ.get('FAST2SMS_ROUTE') or DEFAULT_FAST2SMS_ROUTE).strip()
+    webhook_url = os.environ.get('MESSAGING_WEBHOOK_URL', '').strip()
+    twilio_sid = os.environ.get('TWILIO_ACCOUNT_SID', '').strip()
+    twilio_token = os.environ.get('TWILIO_AUTH_TOKEN', '').strip()
+    twilio_from = os.environ.get('TWILIO_FROM_NUMBER', '').strip()
+
+    try:
+        if fast2sms_key and len(clean_phone) == 10:
+            payload = json.dumps({
+                'route': fast2sms_route,
+                'message': message_text,
+                'language': 'english',
+                'flash': 0,
+                'numbers': clean_phone
+            }).encode('utf-8')
+            req = urllib.request.Request(
+                'https://www.fast2sms.com/dev/bulkV2',
+                data=payload,
+                headers={
+                    'authorization': fast2sms_key,
+                    'Content-Type': 'application/json'
+                },
+                method='POST'
+            )
+            with urllib.request.urlopen(req, timeout=6) as resp:
+                resp_data = json.loads(resp.read().decode('utf-8'))
+                status = 'sent_fast2sms' if resp_data.get('return') else 'failed_fast2sms'
+        elif webhook_url:
+            payload = json.dumps({
+                'to': e164_phone,
+                'phone': clean_phone,
+                'type': message_type,
+                'message': message_text,
+                'store': STORE_INFO['brand']
+            }).encode('utf-8')
+            req = urllib.request.Request(
+                webhook_url,
+                data=payload,
+                headers={'Content-Type': 'application/json'},
+                method='POST'
+            )
+            with urllib.request.urlopen(req, timeout=5):
+                status = 'sent_webhook'
+        elif twilio_sid and twilio_token and twilio_from:
+            api_url = f"https://api.twilio.com/2010-04-01/Accounts/{twilio_sid}/Messages.json"
+            form_data = urllib.parse.urlencode({
+                'To': e164_phone,
+                'From': twilio_from,
+                'Body': message_text
+            }).encode('utf-8')
+            auth_token = base64.b64encode(f"{twilio_sid}:{twilio_token}".encode('utf-8')).decode('ascii')
+            req = urllib.request.Request(
+                api_url,
+                data=form_data,
+                headers={
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                    'Authorization': f'Basic {auth_token}'
+                },
+                method='POST'
+            )
+            with urllib.request.urlopen(req, timeout=6):
+                status = 'sent_sms'
+    except (urllib.error.URLError, TimeoutError, Exception) as exc:
+        app.logger.warning("Outbound message gateway notice (%s): %s", message_type, exc)
+        status = 'queued_fallback'
+
+    db.execute(
+        """INSERT INTO outbound_messages (recipient_phone, channel, message_type, body, delivery_status, created_at)
+           VALUES (?, 'sms_whatsapp', ?, ?, ?, ?)""",
+        (clean_phone, message_type, message_text, status, datetime.now().strftime("%Y-%m-%d %H:%M"))
+    )
+    return status
+
+
+def build_order_tracking_url(tracking_code):
+    base_url = (os.environ.get('PUBLIC_BASE_URL') or DEFAULT_PUBLIC_BASE_URL).strip().rstrip('/')
+    path = url_for('track_order_by_code', tracking_code=tracking_code)
+    if base_url and 'your-service-name.onrender.com' not in base_url:
+        return f"{base_url}{path}"
+    return url_for('track_order_by_code', tracking_code=tracking_code, _external=True)
+
+
+def create_and_send_otp(phone, purpose='login'):
+    clean_phone = normalize_phone(phone)
+    if len(clean_phone) < 10:
+        return False, 'Enter a valid 10-digit mobile number.', None
+
+    otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
+    expires_at = time.time() + OTP_EXPIRY_SECONDS
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+
+    session['login_otp'] = {
+        'phone': clean_phone,
+        'purpose': purpose,
+        'code_hash': generate_password_hash(otp_code),
+        'expires_at': expires_at,
+        'attempts': 0
+    }
+
+    db = get_db()
+    try:
+        db.execute(
+            """INSERT INTO otp_verifications (phone, purpose, code_hash, expires_at, attempts, verified, created_at)
+               VALUES (?, ?, ?, ?, 0, 0, ?)""",
+            (clean_phone, purpose, generate_password_hash(otp_code), expires_at, now_str)
+        )
+        msg_body = (
+            f"{STORE_INFO['brand']} verification OTP: {otp_code}. "
+            f"Valid for 5 minutes. Do not share this code with anyone."
+        )
+        dispatch_outbound_message(db, clean_phone, msg_body, message_type=f'otp_{purpose}')
+        db.commit()
+    finally:
+        db.close()
+
+    return True, f'OTP sent to {clean_phone}.', otp_code if app.debug else None
+
+
+def verify_otp_code(phone, entered_otp, purpose='login'):
+    clean_phone = normalize_phone(phone)
+    code_str = (entered_otp or '').strip()
+    if len(clean_phone) < 10 or not code_str:
+        return False, 'Enter your mobile number and the 6-digit OTP.'
+
+    now_ts = time.time()
+    db = get_db()
+    try:
+        row = db.execute(
+            """SELECT * FROM otp_verifications
+               WHERE phone = ? AND purpose = ? AND verified = 0
+               ORDER BY id DESC LIMIT 1""",
+            (clean_phone, purpose)
+        ).fetchone()
+
+        if row:
+            if now_ts > float(row['expires_at'] or 0):
+                return False, 'OTP has expired. Please request a new OTP.'
+            attempts = int(row['attempts'] or 0)
+            if attempts >= MAX_OTP_ATTEMPTS:
+                return False, 'Too many incorrect OTP attempts. Please request a new OTP.'
+            if not check_password_hash(row['code_hash'], code_str):
+                db.execute("UPDATE otp_verifications SET attempts = ? WHERE id = ?", (attempts + 1, row['id']))
+                db.commit()
+                return False, 'Invalid OTP. Please try again.'
+            db.execute("UPDATE otp_verifications SET verified = 1 WHERE id = ?", (row['id'],))
+            db.execute("UPDATE users SET phone_verified = 1 WHERE phone = ?", (clean_phone,))
+            db.commit()
+            session.pop('login_otp', None)
+            return True, 'OTP verified successfully!'
+
+        record = session.get('login_otp')
+        if not record or record.get('phone') != clean_phone or record.get('purpose', 'login') != purpose:
+            return False, 'Please request a fresh OTP for this phone number first.'
+        if now_ts > record.get('expires_at', 0):
+            session.pop('login_otp', None)
+            return False, 'OTP has expired. Request a new one.'
+        if record.get('attempts', 0) >= MAX_OTP_ATTEMPTS:
+            session.pop('login_otp', None)
+            return False, 'Too many incorrect OTP attempts. Request a new OTP.'
+        if not check_password_hash(record.get('code_hash', ''), code_str):
+            record['attempts'] = record.get('attempts', 0) + 1
+            session['login_otp'] = record
+            return False, 'Invalid OTP. Please try again.'
+        session.pop('login_otp', None)
+        db.execute("UPDATE users SET phone_verified = 1 WHERE phone = ?", (clean_phone,))
+        db.commit()
+        return True, 'OTP verified successfully!'
+    finally:
+        db.close()
 
 
 @app.errorhandler(413)
@@ -442,11 +739,6 @@ def resolve_pincode_location(pincode):
 
 
 def verify_full_address(pincode, state, city, area):
-    """
-    Validates PIN & basic location and returns *suggestions* instead of blocking
-    when a locality is blank or not yet listed in the directory.
-    Returns: (is_valid, message, zone, suggestions, is_suggestion_only)
-    """
     pin = (pincode or '').strip()
     st = (state or '').strip()
     ct = (city or '').strip()
@@ -547,7 +839,6 @@ def inject_globals():
 
 @app.template_filter('product_image_url')
 def product_image_url_filter(image_val):
-    """Returns external URL or persistent /product-image/<id> route directly; otherwise /uploads/<file>."""
     val = (image_val or '').strip()
     if not val:
         return ''
@@ -556,15 +847,23 @@ def product_image_url_filter(image_val):
     return url_for('uploaded_file', filename=val)
 
 
+@app.template_filter('order_track_url')
+def order_track_url_filter(order):
+    code = (order['tracking_code'] if 'tracking_code' in order.keys() and order['tracking_code'] else f"ORD-{order['id']}")
+    return url_for('track_order_by_code', tracking_code=code, _external=True)
+
+
 @app.template_filter('whatsapp_link')
 def whatsapp_link_filter(order):
-    clean_phone = ''.join(ch for ch in str(order['phone']) if ch.isdigit())
+    clean_phone = normalize_phone(order['phone'])
     if len(clean_phone) == 10:
         clean_phone = '91' + clean_phone
+    track_link = order_track_url_filter(order)
     text = (
         f"Hello {order['customer_name']}, update from {STORE_INFO['brand']} "
         f"(3058 Agra Road, near 5 Kandil, Dhule): Your Order #{order['id']} "
-        f"({order['items_summary']}) worth Rs.{order['total_amount']:.2f} is now *{order['status']}*."
+        f"({order['items_summary']}) worth Rs.{order['total_amount']:.2f} is now *{order['status']}*. "
+        f"Track live status: {track_link}"
     )
     return f"https://wa.me/{clean_phone}?text={quote(text)}"
 
@@ -609,6 +908,7 @@ def save_multiple_product_images(db, product_id, sku, files_list, urls_raw, repl
     ).fetchone()['cnt']
     order = existing_count
     first_public_url = None
+    warnings = []
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
 
     for file_storage in files_list:
@@ -616,7 +916,8 @@ def save_multiple_product_images(db, product_id, sku, files_list, urls_raw, repl
             continue
         stored, err = store_product_image(file_storage, sku)
         if err:
-            return None, err
+            warnings.append(err)
+            continue
         if isinstance(stored, str):
             db.execute(
                 "INSERT INTO product_images (product_id, image_url, sort_order, created_at) VALUES (?, ?, ?, ?)",
@@ -625,15 +926,8 @@ def save_multiple_product_images(db, product_id, sku, files_list, urls_raw, repl
             public_url = stored
         else:
             b64_data = base64.b64encode(stored['bytes']).decode('ascii')
-            db.execute(
-                "INSERT INTO product_images (product_id, image_data, mime_type, sort_order, created_at) VALUES (?, ?, ?, ?, ?)",
-                (product_id, b64_data, stored['mime'], order, now_str)
-            )
-            row = db.execute(
-                "SELECT id FROM product_images WHERE product_id = ? ORDER BY id DESC LIMIT 1",
-                (product_id,)
-            ).fetchone()
-            public_url = f"/product-image/{row['id']}"
+            img_id = _insert_db_product_image(db, product_id, b64_data, stored['mime'], order, now_str)
+            public_url = f"/product-image/{img_id}"
 
         if first_public_url is None:
             first_public_url = public_url
@@ -644,7 +938,8 @@ def save_multiple_product_images(db, product_id, sku, files_list, urls_raw, repl
         if not u:
             continue
         if not u.startswith(('http://', 'https://')):
-            return None, f'Invalid image URL (must start with http:// or https://): {u}'
+            warnings.append(f"Skipped invalid URL '{u}' (must start with http:// or https://).")
+            continue
         db.execute(
             "INSERT INTO product_images (product_id, image_url, sort_order, created_at) VALUES (?, ?, ?, ?)",
             (product_id, u, order, now_str)
@@ -658,7 +953,7 @@ def save_multiple_product_images(db, product_id, sku, files_list, urls_raw, repl
         if replace_existing or not (current_prod and current_prod['image']):
             db.execute("UPDATE products SET image = ? WHERE id = ?", (first_public_url, product_id))
 
-    return first_public_url, None
+    return first_public_url, "; ".join(warnings) if warnings else None
 
 
 @app.route('/')
@@ -864,7 +1159,7 @@ def verify_address():
 def support():
     if request.method == 'POST':
         name = (request.form.get('name') or '').strip()
-        phone = (request.form.get('phone') or '').strip()
+        phone = normalize_phone(request.form.get('phone'))
         topic = (request.form.get('topic') or 'General Inquiry').strip()
         message = (request.form.get('message') or '').strip()
         if name and phone and message:
@@ -890,49 +1185,38 @@ def policies():
 
 @app.route('/send-login-otp', methods=['POST'])
 def send_login_otp():
-    data = request.get_json() or {}
-    phone = ''.join(ch for ch in str(data.get('phone') or '') if ch.isdigit())
-    if len(phone) < 10:
-        return jsonify({'ok': False, 'message': 'Enter a valid 10-digit mobile number.'}), 400
-    otp_code = f"{secrets.randbelow(900000) + 100000:06d}"
-    session['login_otp'] = {
-        'phone': phone,
-        'code_hash': generate_password_hash(otp_code),
-        'expires_at': time.time() + OTP_EXPIRY_SECONDS,
-        'attempts': 0
-    }
-    return jsonify({'ok': True, 'message': f'OTP sent to {phone}.', 'dev_otp': otp_code if app.debug else None})
+    data = request.get_json() or request.form or {}
+    phone = normalize_phone(data.get('phone'))
+    purpose = (data.get('purpose') or 'login').strip()
+    if purpose == 'reset_password':
+        db = get_db()
+        try:
+            exists = db.execute("SELECT id FROM users WHERE phone = ?", (phone,)).fetchone()
+        finally:
+            db.close()
+        if not exists:
+            return jsonify({'ok': False, 'message': 'No account is registered with that mobile number.'}), 404
+    ok, msg, dev_otp = create_and_send_otp(phone, purpose=purpose)
+    if not ok:
+        return jsonify({'ok': False, 'message': msg}), 400
+    return jsonify({'ok': True, 'message': msg, 'dev_otp': dev_otp})
 
 
 @app.route('/verify-login-otp', methods=['POST'])
 def verify_login_otp():
-    phone = ''.join(ch for ch in str(request.form.get('phone') or '') if ch.isdigit())
+    phone = normalize_phone(request.form.get('phone'))
     entered_otp = (request.form.get('otp') or '').strip()
-    record = session.get('login_otp')
-    if not record or record.get('phone') != phone:
-        flash('Please request a fresh OTP for this phone number first.', 'danger')
-        return redirect(url_for('auth'))
-    if time.time() > record.get('expires_at', 0):
-        session.pop('login_otp', None)
-        flash('OTP has expired. Request a new one.', 'danger')
-        return redirect(url_for('auth'))
-    if record.get('attempts', 0) >= MAX_OTP_ATTEMPTS:
-        session.pop('login_otp', None)
-        flash('Too many incorrect OTP attempts. Request a new OTP.', 'danger')
-        return redirect(url_for('auth'))
-    if not check_password_hash(record.get('code_hash', ''), entered_otp):
-        record['attempts'] = record.get('attempts', 0) + 1
-        session['login_otp'] = record
-        flash('Invalid OTP. Please try again.', 'danger')
+    ok, msg = verify_otp_code(phone, entered_otp, purpose='login')
+    if not ok:
+        flash(msg, 'danger')
         return redirect(url_for('auth'))
 
-    session.pop('login_otp', None)
     db = get_db()
     try:
         user = db.execute("SELECT * FROM users WHERE phone = ?", (phone,)).fetchone()
         if not user:
             db.execute(
-                "INSERT INTO users (name, phone, password, role, created_at) VALUES (?, ?, ?, 'customer', ?)",
+                "INSERT INTO users (name, phone, password, role, phone_verified, created_at) VALUES (?, ?, ?, 'customer', 1, ?)",
                 (f"Customer {phone[-4:]}", phone, generate_password_hash(secrets.token_hex(16)), datetime.now().strftime("%Y-%m-%d %H:%M"))
             )
             db.commit()
@@ -943,15 +1227,28 @@ def verify_login_otp():
     session['user_id'] = user['id']
     session['user_name'] = user['name']
     session['role'] = user['role']
-    flash(f"Logged in via OTP as {user['name']}.", 'success')
+    flash(f"OTP verified! Logged in as {user['name']}.", 'success')
     return redirect(url_for('admin_dashboard') if user['role'] in ('super_admin', 'staff_admin') else url_for('index'))
+
+
+@app.route('/verify-phone-otp', methods=['POST'])
+def verify_phone_otp_endpoint():
+    data = request.get_json() or request.form or {}
+    phone = normalize_phone(data.get('phone'))
+    entered_otp = (data.get('otp') or '').strip()
+    ok, msg = verify_otp_code(phone, entered_otp, purpose='phone_verify')
+    status_code = 200 if ok else 400
+    if request.is_json:
+        return jsonify({'ok': ok, 'message': msg}), status_code
+    flash(msg, 'success' if ok else 'danger')
+    return redirect(request.referrer or url_for('view_cart'))
 
 
 @app.route('/auth', methods=['GET', 'POST'])
 def auth():
     if request.method == 'POST':
         action = request.form.get('action')
-        phone = ''.join(ch for ch in (request.form.get('phone') or '') if ch.isdigit())
+        phone = normalize_phone(request.form.get('phone'))
         password = request.form.get('password') or ''
         db = get_db()
         try:
@@ -967,7 +1264,7 @@ def auth():
                     flash('Password must be at least 6 characters.', 'danger')
                 else:
                     db.execute(
-                        "INSERT INTO users (name, phone, password, role, created_at) VALUES (?, ?, ?, 'customer', ?)",
+                        "INSERT INTO users (name, phone, password, role, phone_verified, created_at) VALUES (?, ?, ?, 'customer', 0, ?)",
                         (name, phone, generate_password_hash(password), datetime.now().strftime("%Y-%m-%d %H:%M"))
                     )
                     db.commit()
@@ -983,17 +1280,27 @@ def auth():
             elif action == 'forgot_password':
                 new_password = request.form.get('new_password') or ''
                 confirm_password = request.form.get('confirm_password') or ''
+                otp_code = (request.form.get('otp') or '').strip()
                 user = db.execute("SELECT id, name FROM users WHERE phone = ?", (phone,)).fetchone()
                 if not user:
                     flash('No account found with that registered phone number.', 'danger')
+                elif len(otp_code) != 6 or not otp_code.isdigit():
+                    flash('Please request and enter the 6-digit OTP sent to your registered mobile number.', 'danger')
                 elif len(new_password) < 6:
                     flash('New password must be at least 6 characters.', 'danger')
                 elif new_password != confirm_password:
                     flash('New password and confirmation do not match.', 'danger')
                 else:
-                    db.execute("UPDATE users SET password = ? WHERE id = ?", (generate_password_hash(new_password), user['id']))
+                    ok_otp, otp_msg = verify_otp_code(phone, otp_code, purpose='reset_password')
+                    if not ok_otp:
+                        flash(otp_msg, 'danger')
+                        return render_template('auth.html')
+                    db.execute(
+                        "UPDATE users SET password = ?, phone_verified = 1 WHERE id = ?",
+                        (generate_password_hash(new_password), user['id'])
+                    )
                     db.commit()
-                    flash(f"Password updated for {user['name']} ({phone}). You can now sign in.", 'success')
+                    flash(f"OTP verified! Password updated for {user['name']} ({phone}). You can now sign in.", 'success')
         finally:
             db.close()
     return render_template('auth.html')
@@ -1117,7 +1424,7 @@ def checkout():
         flash('Your cart is empty.', 'warning')
         return redirect(url_for('index'))
 
-    phone = ''.join(ch for ch in (request.form.get('phone') or '') if ch.isdigit())
+    phone = normalize_phone(request.form.get('phone'))
     pincode = (request.form.get('pincode') or '').strip()
     loc = resolve_pincode_location(pincode)
     state = (request.form.get('state') or (loc['state'] if loc else 'Maharashtra')).strip() or 'Maharashtra'
@@ -1184,26 +1491,61 @@ def checkout():
         shipping_fee = 0.0 if (pincode in STORE_INFO['local_pincodes'] or discounted_subtotal >= STORE_INFO['free_shipping_threshold']) else STORE_INFO['standard_shipping_fee']
         total_amount = round(discounted_subtotal + shipping_fee, 2)
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+        tracking_code = f"RLN-{secrets.token_hex(3).upper()}"
+        items_str = " | ".join(summary_lines)
+        cust_name = session.get('user_name', 'Customer')
 
-        db.execute('''INSERT INTO orders
-            (user_id, customer_name, phone, area, city, state, street_address, pincode, items_summary,
-             coupon_code, discount_amount, total_amount, shipping_fee, payment_method, payment_ref, status, order_date)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', ?)''',
-            (
-                session['user_id'], session.get('user_name', 'Customer'), phone, area, city, state,
-                street_address, pincode, " | ".join(summary_lines), coupon_code, discount_amount,
-                total_amount, shipping_fee, payment_method, payment_ref, now_str
+        if db.is_pg:
+            inserted = db.execute('''INSERT INTO orders
+                (tracking_code, user_id, customer_name, phone, area, city, state, street_address, pincode, items_summary,
+                 coupon_code, discount_amount, total_amount, shipping_fee, payment_method, payment_ref, status, order_date)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Confirmed', %s)
+                RETURNING id''',
+                (
+                    tracking_code, session['user_id'], cust_name, phone, area, city, state,
+                    street_address, pincode, items_str, coupon_code, discount_amount,
+                    total_amount, shipping_fee, payment_method, payment_ref, now_str
+                )
+            ).fetchone()
+            order_id = inserted['id']
+        else:
+            cur = db.execute('''INSERT INTO orders
+                (tracking_code, user_id, customer_name, phone, area, city, state, street_address, pincode, items_summary,
+                 coupon_code, discount_amount, total_amount, shipping_fee, payment_method, payment_ref, status, order_date)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Confirmed', ?)''',
+                (
+                    tracking_code, session['user_id'], cust_name, phone, area, city, state,
+                    street_address, pincode, items_str, coupon_code, discount_amount,
+                    total_amount, shipping_fee, payment_method, payment_ref, now_str
+                )
             )
-        )
+            order_id = cur.lastrowid
+
         db.execute('''UPDATE users
             SET saved_pincode = ?, saved_state = ?, saved_city = ?, saved_area = ?, saved_street = ?
             WHERE id = ?''',
             (pincode, state, city, area, street_address, session['user_id'])
         )
+
+        track_url = build_order_tracking_url(tracking_code)
+        confirm_msg = (
+            f"{STORE_INFO['brand']} Order Confirmed! Order #{order_id} (Code: {tracking_code}) "
+            f"for {items_str} | Total: Rs.{total_amount:.2f} ({payment_method}). "
+            f"Track your order anytime: {track_url}"
+        )
+        dispatch_outbound_message(db, phone, confirm_msg, message_type='order_confirmation')
+
         db.commit()
         session['cart'] = {}
         session.pop('coupon_code', None)
-        flash('Order placed successfully! Your order and live stock have been saved.', 'success')
+        session['last_order_confirmation'] = {
+            'order_id': order_id,
+            'tracking_code': tracking_code,
+            'track_url': track_url,
+            'total_amount': total_amount,
+            'phone': phone
+        }
+        flash(f"Order #{order_id} confirmed! Confirmation sent & tracking code: {tracking_code}", 'success')
         return redirect(url_for('my_orders'))
     except Exception as exc:
         db.rollback()
@@ -1213,13 +1555,58 @@ def checkout():
         db.close()
 
 
+@app.route('/track-order', methods=['GET', 'POST'])
+def track_order():
+    code_input = (request.values.get('code') or request.values.get('tracking_code') or '').strip().upper()
+    phone_input = normalize_phone(request.values.get('phone'))
+    matched_order = None
+
+    db = get_db()
+    try:
+        if code_input:
+            if code_input.startswith('#') and code_input[1:].isdigit():
+                matched_order = db.execute("SELECT * FROM orders WHERE id = ?", (int(code_input[1:]),)).fetchone()
+            elif code_input.isdigit():
+                matched_order = db.execute("SELECT * FROM orders WHERE id = ?", (int(code_input),)).fetchone()
+            else:
+                matched_order = db.execute(
+                    "SELECT * FROM orders WHERE UPPER(tracking_code) = ?",
+                    (code_input,)
+                ).fetchone()
+        elif phone_input:
+            matched_order = db.execute(
+                "SELECT * FROM orders WHERE phone = ? ORDER BY id DESC LIMIT 1",
+                (phone_input,)
+            ).fetchone()
+    finally:
+        db.close()
+
+    if (code_input or phone_input) and not matched_order:
+        flash('No order matched that tracking code or phone number. Please check and try again.', 'warning')
+
+    stages = ['Confirmed', 'Packed', 'Shipped', 'Out for Delivery', 'Delivered']
+    return render_template(
+        'track_order.html',
+        order=matched_order,
+        code_input=code_input,
+        phone_input=phone_input,
+        stages=stages
+    )
+
+
+@app.route('/track/<tracking_code>')
+def track_order_by_code(tracking_code):
+    return redirect(url_for('track_order', code=tracking_code))
+
+
 @app.route('/my-orders')
 @login_required
 def my_orders():
     db = get_db()
     try:
         orders = db.execute("SELECT * FROM orders WHERE user_id = ? ORDER BY id DESC", (session['user_id'],)).fetchall()
-        return render_template('my_orders.html', orders=orders)
+        last_conf = session.pop('last_order_confirmation', None)
+        return render_template('my_orders.html', orders=orders, last_confirmation=last_conf)
     finally:
         db.close()
 
@@ -1289,6 +1676,134 @@ def view_invoice(order_id):
     return render_template('invoice.html', order=order)
 
 
+def _call_llm_assistant(user_message, store_context):
+    system_prompt = (
+        f"You are the friendly shopping assistant for {STORE_INFO['brand']} "
+        f"({STORE_INFO['address']}, Phone: {STORE_INFO['phone']}, Hours: {STORE_INFO['hours']}). "
+        f"Help customers with sizes (including S–5XL and waist up to 50), stock availability, "
+        f"active coupons, free local delivery in Dhule (PINs 424001–424005), pan-India shipping above ₹1,000, "
+        f"7-day size exchanges, and how to track an order on /track-order. Keep answers concise, clear, and helpful.\n\n"
+        f"Live Store Context:\n{store_context}"
+    )
+
+    gemini_key = os.environ.get('GEMINI_API_KEY', '').strip()
+    if gemini_key:
+        model_name = (os.environ.get('GEMINI_MODEL') or DEFAULT_GEMINI_MODEL).strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={gemini_key}"
+        body = json.dumps({
+            'systemInstruction': {'parts': [{'text': system_prompt}]},
+            'contents': [{'role': 'user', 'parts': [{'text': user_message}]}]
+        }).encode('utf-8')
+        req = urllib.request.Request(url, data=body, headers={'Content-Type': 'application/json'}, method='POST')
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            parsed = json.loads(resp.read().decode('utf-8'))
+            candidates = parsed.get('candidates') or []
+            if candidates:
+                parts = ((candidates[0].get('content') or {}).get('parts')) or []
+                text = ''.join(p.get('text', '') for p in parts).strip()
+                if text:
+                    return text
+
+    openai_key = os.environ.get('OPENAI_API_KEY', '').strip()
+    if openai_key:
+        base_url = os.environ.get('OPENAI_BASE_URL', 'https://api.openai.com/v1').rstrip('/')
+        model_name = os.environ.get('OPENAI_MODEL', 'gpt-4o-mini').strip()
+        url = f"{base_url}/chat/completions"
+        body = json.dumps({
+            'model': model_name,
+            'messages': [
+                {'role': 'system', 'content': system_prompt},
+                {'role': 'user', 'content': user_message}
+            ],
+            'max_tokens': 350
+        }).encode('utf-8')
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {openai_key}'},
+            method='POST'
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            parsed = json.loads(resp.read().decode('utf-8'))
+            choices = parsed.get('choices') or []
+            if choices:
+                text = (((choices[0].get('message') or {}).get('content')) or '').strip()
+                if text:
+                    return text
+
+    return None
+
+
+@app.route('/api/chat', methods=['POST'])
+def chat_assistant():
+    data = request.get_json() or request.form or {}
+    msg = (data.get('message') or '').strip()
+    if not msg:
+        return jsonify({'ok': False, 'reply': 'Please type a question so I can help you.'}), 400
+
+    db = get_db()
+    try:
+        products = db.execute("SELECT name, category, price, sizes, stock FROM products WHERE stock > 0 ORDER BY id DESC LIMIT 15").fetchall()
+        coupons = db.execute("SELECT code, discount_type, discount_value, min_order FROM coupons WHERE is_active = 1").fetchall()
+    finally:
+        db.close()
+
+    prod_lines = [
+        f"- {p['name']} ({p['category']}): ₹{float(p['price']):.0f}, Sizes: {p['sizes']}, Stock: {p['stock']}"
+        for p in products
+    ]
+    coupon_lines = [
+        f"- {c['code']}: {c['discount_value']}{'%' if c['discount_type'] == 'percent' else ' flat off'} (min ₹{float(c['min_order']):.0f})"
+        for c in coupons
+    ]
+    context_text = (
+        "Available Products:\n" + ("\n".join(prod_lines) if prod_lines else "No items currently in stock.") +
+        "\nActive Coupons:\n" + ("\n".join(coupon_lines) if coupon_lines else "None right now.")
+    )
+
+    try:
+        llm_reply = _call_llm_assistant(msg, context_text)
+    except Exception as exc:
+        app.logger.warning("LLM chat fallback triggered: %s", exc)
+        llm_reply = None
+
+    if llm_reply:
+        return jsonify({'ok': True, 'reply': llm_reply, 'source': 'llm'})
+
+    q = msg.lower()
+    if any(k in q for k in ('track', 'order', 'status', 'where is my')):
+        reply = (
+            f"You can track any order easily on our Track Order page ({url_for('track_order', _external=True)}) "
+            f"using your Tracking Code (e.g., RLN-...) or Order ID / phone number, or view all orders under My Orders."
+        )
+    elif any(k in q for k in ('coupon', 'discount', 'offer', 'festive', 'dhule100')):
+        c_summary = ", ".join(f"{c['code']} (min ₹{float(c['min_order']):.0f})" for c in coupons) or "FESTIVE10 / DHULE100"
+        reply = f"Active coupons at {STORE_INFO['brand']}: {c_summary}. Apply your code inside the Cart page before checkout."
+    elif any(k in q for k in ('shipping', 'delivery', 'pincode', 'pin', 'dhule')):
+        reply = (
+            f"We offer FREE local delivery across Dhule PIN codes (424001–424005) and free shipping on orders "
+            f"above ₹{STORE_INFO['free_shipping_threshold']:.0f} (otherwise ₹{STORE_INFO['standard_shipping_fee']:.0f})."
+        )
+    elif any(k in q for k in ('address', 'location', 'hours', 'open', 'timing', 'phone', 'contact')):
+        reply = (
+            f"Visit {STORE_INFO['brand']} at {STORE_INFO['address']}. "
+            f"Store hours: {STORE_INFO['hours']} | Phone: {STORE_INFO['phone']}."
+        )
+    elif any(k in q for k in ('size', '3xl', '4xl', '5xl', 'exchange', 'return')):
+        reply = (
+            f"We stock regular and big sizes (including 3XL–5XL and waist sizes up to 50) and offer a 7-day size exchange "
+            f"on eligible delivered orders. Need help with a specific item? Call us at {STORE_INFO['phone']}."
+        )
+    else:
+        top_names = ", ".join(p['name'] for p in products[:5]) or "men's shirts, jeans, and ethnic wear"
+        reply = (
+            f"Welcome to {STORE_INFO['brand']} ({STORE_INFO['address']})! Current in-stock highlights include {top_names}. "
+            f"Ask me about sizes, coupons, Dhule delivery, or order tracking on /track-order."
+        )
+
+    return jsonify({'ok': True, 'reply': reply, 'source': 'store_assistant'})
+
+
 @app.route('/admin')
 @admin_required
 def admin_dashboard():
@@ -1299,6 +1814,7 @@ def admin_dashboard():
         tickets = db.execute("SELECT * FROM support_tickets ORDER BY id DESC").fetchall()
         banners = db.execute("SELECT * FROM promo_banners ORDER BY id DESC").fetchall()
         coupons = db.execute("SELECT * FROM coupons ORDER BY id DESC").fetchall()
+        messages_log = db.execute("SELECT * FROM outbound_messages ORDER BY id DESC LIMIT 30").fetchall()
         admin_users = []
         if session.get('role') == 'super_admin':
             admin_users = db.execute(
@@ -1308,8 +1824,8 @@ def admin_dashboard():
         low_stock_count = sum(1 for p in products if int(p['stock']) <= 5)
         return render_template(
             'admin.html', products=products, orders=orders, tickets=tickets,
-            banners=banners, coupons=coupons, admin_users=admin_users,
-            total_revenue=total_revenue, low_stock_count=low_stock_count
+            banners=banners, coupons=coupons, messages_log=messages_log,
+            admin_users=admin_users, total_revenue=total_revenue, low_stock_count=low_stock_count
         )
     finally:
         db.close()
@@ -1490,16 +2006,18 @@ def add_product():
             (sku, name, category, price, sizes, stock, description, badge, fabric_care)
         )
         new_prod = db.execute("SELECT id FROM products WHERE sku = ?", (sku,)).fetchone()
-        _, img_err = save_multiple_product_images(db, new_prod['id'], sku, files_list, urls_raw, replace_existing=True)
-        if img_err:
-            db.rollback()
-            flash(img_err, 'danger')
-            return redirect(url_for('admin_dashboard'))
+        _, img_warn = save_multiple_product_images(db, new_prod['id'], sku, files_list, urls_raw, replace_existing=True)
         db.commit()
-        flash(f'Product {name} ({sku}) published with persistent gallery images.', 'success')
-    except Exception:
+        if img_warn:
+            flash(f'Product {name} ({sku}) saved with note: {img_warn}', 'warning')
+        else:
+            flash(f'Product {name} ({sku}) published with persistent gallery images.', 'success')
+    except (sqlite3.IntegrityError,) + ((psycopg2.IntegrityError,) if HAS_PSYCOPG2 else ()):
         db.rollback()
         flash(f'SKU {sku} already exists.', 'danger')
+    except Exception as exc:
+        db.rollback()
+        flash(f'Could not save product: {exc}', 'danger')
     finally:
         db.close()
     return redirect(url_for('admin_dashboard'))
@@ -1519,15 +2037,19 @@ def update_product_image(product_id):
 
     db = get_db()
     try:
-        _, err = save_multiple_product_images(
+        saved_first, warn = save_multiple_product_images(
             db, product_id, f"prod_{product_id}", files_list, urls_raw, replace_existing=replace_mode
         )
-        if err:
-            db.rollback()
-            flash(err, 'danger')
-            return redirect(url_for('admin_dashboard'))
         db.commit()
-        flash('Product images saved permanently!', 'success')
+        if warn and not saved_first:
+            flash(warn, 'danger')
+        elif warn:
+            flash(f'Images saved with warning: {warn}', 'warning')
+        else:
+            flash('Product images updated successfully.', 'success')
+    except Exception as exc:
+        db.rollback()
+        flash(f'Image update failed: {exc}', 'danger')
     finally:
         db.close()
     return redirect(url_for('admin_dashboard'))
@@ -1543,9 +2065,18 @@ def update_order_status(order_id):
         return redirect(url_for('admin_dashboard'))
     db = get_db()
     try:
+        order = db.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone()
         db.execute("UPDATE orders SET status = ? WHERE id = ?", (new_status, order_id))
+        if order:
+            t_code = order['tracking_code'] or f"ORD-{order_id}"
+            track_url = build_order_tracking_url(t_code)
+            status_msg = (
+                f"{STORE_INFO['brand']} Update: Order #{order_id} ({t_code}) is now *{new_status}*. "
+                f"Track live status: {track_url}"
+            )
+            dispatch_outbound_message(db, order['phone'], status_msg, message_type='order_status_update')
         db.commit()
-        flash(f'Order #{order_id} updated to {new_status}.', 'success')
+        flash(f'Order #{order_id} updated to {new_status} and notification dispatched.', 'success')
     finally:
         db.close()
     return redirect(url_for('admin_dashboard'))
@@ -1569,7 +2100,7 @@ def delete_product(product_id):
 @super_admin_required
 def create_staff_admin():
     name = (request.form.get('staff_name') or '').strip()
-    phone = ''.join(ch for ch in (request.form.get('staff_phone') or '') if ch.isdigit())
+    phone = normalize_phone(request.form.get('staff_phone'))
     password = (request.form.get('staff_password') or '').strip()
     if not name or len(phone) < 10 or len(password) < 6:
         flash('Provide a name, valid 10-digit phone/login ID, and password (6+ chars).', 'danger')
@@ -1580,7 +2111,7 @@ def create_staff_admin():
             flash('That phone/login ID is already in use.', 'danger')
             return redirect(url_for('admin_dashboard'))
         db.execute(
-            "INSERT INTO users (name, phone, password, role, created_at) VALUES (?, ?, ?, 'staff_admin', ?)",
+            "INSERT INTO users (name, phone, password, role, phone_verified, created_at) VALUES (?, ?, ?, 'staff_admin', 1, ?)",
             (name, phone, generate_password_hash(password), datetime.now().strftime("%Y-%m-%d %H:%M"))
         )
         db.commit()

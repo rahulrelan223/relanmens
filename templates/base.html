@@ -31,6 +31,10 @@
 
                 <!-- Quick Mobile Cart + Menu Button -->
                 <div class="flex items-center gap-2 md:hidden">
+                    <a href="{{ url_for('track_order') }}"
+                       class="inline-flex items-center bg-slate-900 border border-slate-800 px-2.5 py-2 rounded-lg text-xs font-semibold text-amber-300">
+                        Track
+                    </a>
                     <a href="{{ url_for('view_cart') }}" aria-label="Cart"
                        class="inline-flex items-center gap-1.5 bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg text-xs font-semibold">
                         <span>Cart</span>
@@ -49,6 +53,7 @@
                 <!-- Desktop Nav Links -->
                 <div class="hidden md:flex flex-wrap items-center gap-4 text-sm font-medium">
                     <a href="{{ url_for('index') }}" class="hover:text-amber-400 py-1.5 transition">Shop</a>
+                    <a href="{{ url_for('track_order') }}" class="hover:text-amber-400 py-1.5 transition">Track Order</a>
                     <a href="{{ url_for('support') }}" class="hover:text-amber-400 py-1.5 transition">Support</a>
                     <a href="{{ url_for('policies') }}" class="hover:text-amber-400 py-1.5 transition">Policies</a>
 
@@ -96,6 +101,7 @@
             <!-- Collapsible Mobile Drawer Menu -->
             <div id="mobile-nav-drawer" class="hidden md:hidden mt-3 pt-3 border-t border-slate-800 space-y-1.5 text-sm font-medium pb-1">
                 <a href="{{ url_for('index') }}" class="block px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">Shop Catalog</a>
+                <a href="{{ url_for('track_order') }}" class="block px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">Track Order</a>
                 <a href="{{ url_for('support') }}" class="block px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">Support</a>
                 <a href="{{ url_for('policies') }}" class="block px-3 py-2.5 rounded-lg hover:bg-slate-900 hover:text-amber-400">Policies</a>
 
@@ -166,9 +172,10 @@
             <div>
                 <h4 class="text-white font-semibold uppercase mb-2">Customer Info</h4>
                 <ul class="space-y-1.5">
+                    <li><a href="{{ url_for('track_order') }}" class="hover:text-amber-400">Track Your Order</a></li>
                     <li><a href="{{ url_for('support') }}" class="hover:text-amber-400">Support &amp; Help Center</a></li>
                     <li><a href="{{ url_for('policies') }}" class="hover:text-amber-400">7-Day Exchange &amp; Tailoring Rules</a></li>
-                    <li><a href="{{ url_for('my_orders') }}" class="hover:text-amber-400">Track Your Orders</a></li>
+                    <li><a href="{{ url_for('my_orders') }}" class="hover:text-amber-400">My Orders</a></li>
                 </ul>
             </div>
         </div>
@@ -177,10 +184,71 @@
         </div>
     </footer>
 
+    <!-- Customer Support Chatbot Widget -->
+    <div id="storeChatBox" class="fixed bottom-20 md:bottom-5 right-4 z-50">
+        <button type="button" onclick="toggleStoreChat()"
+                class="bg-slate-900 hover:bg-amber-500 hover:text-slate-950 text-white font-bold text-xs sm:text-sm px-4 py-3 rounded-full shadow-xl border border-slate-700 transition">
+            Store Assistant
+        </button>
+
+        <div id="storeChatPanel" class="hidden mt-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden">
+            <div class="bg-slate-950 text-white px-4 py-3 flex justify-between items-center">
+                <div>
+                    <p class="text-xs font-bold text-amber-400 uppercase">{{ store.brand }}</p>
+                    <p class="text-[11px] text-slate-300">Sizes, Coupons, Delivery &amp; Order Tracking</p>
+                </div>
+                <button type="button" onclick="toggleStoreChat()" aria-label="Close Chat" class="text-slate-300 hover:text-white text-base font-bold">&times;</button>
+            </div>
+            <div id="storeChatMessages" class="p-3 h-64 overflow-y-auto space-y-2 text-xs bg-slate-50">
+                <div class="bg-white border border-slate-200 rounded-xl p-2.5 text-slate-700">
+                    Hi! Ask me about sizes (including 3XL–5XL), active coupons, Dhule delivery, or how to track your order.
+                </div>
+            </div>
+            <form onsubmit="sendStoreChat(event)" class="p-2.5 border-t border-slate-200 bg-white flex gap-2">
+                <input id="storeChatInput" type="text" required placeholder="Type your question..."
+                       class="flex-1 border border-slate-300 rounded-lg px-3 py-1.5 text-xs focus:outline-none">
+                <button type="submit" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs transition">
+                    Send
+                </button>
+            </form>
+        </div>
+    </div>
+
     <script>
         function toggleMobileNav() {
             const drawer = document.getElementById('mobile-nav-drawer');
             if (drawer) drawer.classList.toggle('hidden');
+        }
+
+        function toggleStoreChat() {
+            const panel = document.getElementById('storeChatPanel');
+            if (panel) panel.classList.toggle('hidden');
+        }
+
+        async function sendStoreChat(e) {
+            e.preventDefault();
+            const input = document.getElementById('storeChatInput');
+            const log = document.getElementById('storeChatMessages');
+            const text = (input.value || '').trim();
+            if (!text) return;
+
+            log.innerHTML += `<div class="bg-slate-900 text-white rounded-xl p-2.5 ml-6 text-right">${text.replace(/</g, '&lt;')}</div>`;
+            input.value = '';
+            log.scrollTop = log.scrollHeight;
+
+            try {
+                const res = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: text })
+                });
+                const data = await res.json();
+                const reply = (data.reply || 'Sorry, please try again.').replace(/</g, '&lt;');
+                log.innerHTML += `<div class="bg-white border border-slate-200 rounded-xl p-2.5 mr-6 text-slate-700">${reply}</div>`;
+            } catch (_) {
+                log.innerHTML += `<div class="bg-red-50 border border-red-200 rounded-xl p-2.5 mr-6 text-red-700">Connection error. Please try again.</div>`;
+            }
+            log.scrollTop = log.scrollHeight;
         }
     </script>
 </body>
