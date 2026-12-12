@@ -57,7 +57,7 @@
 
     <!-- Checkout Box -->
     <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6 h-fit">
-        <h2 class="text-lg font-bold mb-3">Maharashtra Delivery & Payment</h2>
+        <h2 class="text-lg font-bold mb-3">Maharashtra Delivery &amp; Payment</h2>
         <div class="space-y-1.5 text-sm mb-4 pb-3 border-b">
             <div class="flex justify-between">
                 <span>Subtotal</span>
@@ -81,9 +81,31 @@
                 <input type="text" name="phone" value="{{ saved_user.phone if saved_user else '' }}" required class="w-full border rounded px-3 py-1.5 mt-1">
             </div>
 
+            <!-- Current Location & Interactive Map Picker -->
+            <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="text-xs font-bold uppercase text-slate-700">Quick Location</span>
+                    <div class="flex gap-1.5">
+                        <button type="button" onclick="useCurrentLocation()"
+                                class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs px-2.5 py-1 rounded transition">
+                            Use Current Location
+                        </button>
+                        <button type="button" onclick="toggleMapPicker()"
+                                class="bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs px-2.5 py-1 rounded transition">
+                            Pick on Map
+                        </button>
+                    </div>
+                </div>
+                <p id="geoStatusMsg" class="text-[11px] text-slate-600"></p>
+                <div id="mapPickerWrapper" class="hidden space-y-1.5 pt-1">
+                    <div id="checkoutMap" class="w-full h-52 rounded border border-slate-300 z-10"></div>
+                    <p class="text-[11px] text-slate-500">Tap the map or drag the marker to set your delivery point.</p>
+                </div>
+            </div>
+
             <div class="grid grid-cols-2 gap-2">
                 <div>
-                    <label class="block text-xs font-semibold uppercase text-slate-600">PIN Code (Auto-fills City & State)</label>
+                    <label class="block text-xs font-semibold uppercase text-slate-600">PIN Code (Auto-fills City &amp; State)</label>
                     <input type="text" id="checkoutPin" name="pincode" maxlength="6"
                            oninput="handlePinInput(this.value)"
                            value="{{ saved_user.saved_pincode if saved_user else '' }}"
@@ -115,12 +137,12 @@
 
             <div>
                 <label class="block text-xs font-semibold uppercase text-slate-600">House / Building / Street</label>
-                <textarea name="street_address" rows="2" required class="w-full border rounded px-3 py-1.5 mt-1">{{ saved_user.saved_street if saved_user else '' }}</textarea>
+                <textarea id="checkoutStreet" name="street_address" rows="2" required class="w-full border rounded px-3 py-1.5 mt-1">{{ saved_user.saved_street if saved_user else '' }}</textarea>
             </div>
 
             <div class="space-y-1">
                 <button type="button" onclick="checkCheckoutAddress()" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-3 py-1.5 rounded text-xs font-bold">
-                    Verify PIN & Locality Match
+                    Verify PIN &amp; Locality Match
                 </button>
                 <p id="checkoutVerifyBadge" class="text-xs font-semibold"></p>
             </div>
@@ -139,13 +161,19 @@
             </div>
 
             <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded font-semibold text-sm mt-2">
-                Confirm & Place Order
+                Confirm &amp; Place Order
             </button>
         </form>
     </div>
 </div>
 
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
 <script>
+let checkoutMap = null;
+let checkoutMarker = null;
+
 function toggleUpiBox() {
     const val = document.getElementById('payMethod').value;
     document.getElementById('upiBox').classList.toggle('hidden', val !== 'Prepaid UPI');
@@ -196,6 +224,119 @@ async function checkCheckoutAddress() {
     const data = await res.json();
     badge.textContent = data.message;
     badge.className = data.valid ? 'text-xs font-semibold text-emerald-700' : 'text-xs font-semibold text-red-600';
+}
+
+function setGeoStatus(text, isError = false) {
+    const el = document.getElementById('geoStatusMsg');
+    if (!el) return;
+    el.textContent = text;
+    el.className = isError ? 'text-[11px] text-red-600 font-semibold' : 'text-[11px] text-emerald-700 font-semibold';
+}
+
+function applyGeocodedAddress(data) {
+    const addr = data.address || {};
+    const pin = (addr.postcode || '').replace(/\D/g, '').slice(0, 6);
+    const area = addr.suburb || addr.neighbourhood || addr.residential || addr.village || addr.town || '';
+    const city = addr.city || addr.county || addr.state_district || '';
+    const state = addr.state || 'Maharashtra';
+    const street = [addr.house_number, addr.road || addr.pedestrian || addr.suburb].filter(Boolean).join(', ');
+
+    const pinEl = document.getElementById('checkoutPin');
+    const stateEl = document.getElementById('checkoutState');
+    const cityEl = document.getElementById('checkoutCity');
+    const areaEl = document.getElementById('checkoutArea');
+    const streetEl = document.getElementById('checkoutStreet');
+
+    if (stateEl && state) stateEl.value = state;
+    if (cityEl && city && !cityEl.value.trim()) cityEl.value = city;
+    if (areaEl && area && !areaEl.value.trim()) areaEl.value = area;
+    if (streetEl && street && !streetEl.value.trim()) streetEl.value = street;
+
+    if (pin && pinEl) {
+        pinEl.value = pin;
+        handlePinInput(pin).then(() => checkCheckoutAddress());
+    } else {
+        checkCheckoutAddress();
+    }
+
+    if (data.display_name) {
+        setGeoStatus(`Selected: ${data.display_name}`);
+    }
+}
+
+async function reverseGeocode(lat, lon) {
+    setGeoStatus('Fetching address for pinned location...');
+    try {
+        const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`,
+            { headers: { 'Accept': 'application/json' } }
+        );
+        const data = await res.json();
+        applyGeocodedAddress(data);
+    } catch (_) {
+        setGeoStatus('Location pin set. Please verify or type your PIN and locality.', true);
+    }
+}
+
+function ensureCheckoutMap(lat = 20.9042, lon = 74.7749) {
+    const wrapper = document.getElementById('mapPickerWrapper');
+    if (wrapper) wrapper.classList.remove('hidden');
+
+    if (!checkoutMap && typeof L !== 'undefined') {
+        checkoutMap = L.map('checkoutMap').setView([lat, lon], 14);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            attribution: '&copy; OpenStreetMap contributors'
+        }).addTo(checkoutMap);
+
+        checkoutMarker = L.marker([lat, lon], { draggable: true }).addTo(checkoutMap);
+        checkoutMarker.on('dragend', () => {
+            const pt = checkoutMarker.getLatLng();
+            reverseGeocode(pt.lat, pt.lng);
+        });
+        checkoutMap.on('click', (e) => {
+            checkoutMarker.setLatLng(e.latlng);
+            reverseGeocode(e.latlng.lat, e.latlng.lng);
+        });
+    } else if (checkoutMap && checkoutMarker) {
+        checkoutMap.setView([lat, lon], 15);
+        checkoutMarker.setLatLng([lat, lon]);
+    }
+
+    if (checkoutMap) {
+        setTimeout(() => checkoutMap.invalidateSize(), 150);
+    }
+}
+
+function toggleMapPicker() {
+    const wrapper = document.getElementById('mapPickerWrapper');
+    if (!wrapper) return;
+    if (wrapper.classList.contains('hidden')) {
+        ensureCheckoutMap();
+    } else {
+        wrapper.classList.add('hidden');
+    }
+}
+
+function useCurrentLocation() {
+    if (!navigator.geolocation) {
+        setGeoStatus('Your browser does not support current location access.', true);
+        ensureCheckoutMap();
+        return;
+    }
+    setGeoStatus('Getting your current location...');
+    navigator.geolocation.getCurrentPosition(
+        (pos) => {
+            const lat = pos.coords.latitude;
+            const lon = pos.coords.longitude;
+            ensureCheckoutMap(lat, lon);
+            reverseGeocode(lat, lon);
+        },
+        (err) => {
+            setGeoStatus(`Could not fetch location (${err.message}). Pick on the map or enter PIN manually.`, true);
+            ensureCheckoutMap();
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+    );
 }
 </script>
 {% else %}
